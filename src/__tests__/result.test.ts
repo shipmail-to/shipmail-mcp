@@ -64,6 +64,24 @@ describe("errorResult", () => {
     expect(text).toContain("type=internal_error");
   });
 
+  test("uses fixed outage guidance and suppresses retry timing for an uncertain write", () => {
+    const text = getText(
+      errorResult(
+        new InternalServerError("synthetic secret", undefined, {
+          status: 503,
+          code: "service_unavailable",
+          retryAfter: 60,
+          outcomeUnknown: true,
+        }),
+      ),
+    );
+    expect(text).toContain("Check the original operation");
+    expect(text).toContain("status=503");
+    expect(text).not.toContain("retry_after=");
+    expect(text).not.toContain("synthetic secret");
+    expect(text).not.toContain("request_id");
+  });
+
   test("redacts unknown ShipmailError types", () => {
     const error = new ShipmailError("something obscure happened", { status: 502 });
     const text = getText(errorResult(error));
@@ -149,17 +167,20 @@ describe("owner recovery links", () => {
     expect(text).not.toContain("action_url=");
   });
 
-  test("drops a link that is not a web URL", () => {
-    const text = getText(
-      errorResult(
-        new QuotaExceededError("Limit.", "req_3", {
-          reason: "purchased_capacity",
-          actionUrl: "javascript:alert(1)",
-        }),
-      ),
-    );
-    expect(text).not.toContain("action_url=");
-  });
+  test.each(["javascript:alert(1)", "https://example.com/billing", "https://shipmail.to/other"])(
+    "drops an unapproved recovery link (%s)",
+    (actionUrl) => {
+      const text = getText(
+        errorResult(
+          new QuotaExceededError("Limit.", "req_3", {
+            reason: "purchased_capacity",
+            actionUrl,
+          }),
+        ),
+      );
+      expect(text).not.toContain("action_url=");
+    },
+  );
 
   test("never forwards a link on a redacted error", () => {
     const text = getText(

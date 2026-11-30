@@ -1,5 +1,48 @@
 # Changelog
 
+## 0.9.14 (2026-11-30)
+
+
+### Features
+
+* **access:** Manage only for agencies
+* **api:** assign a conversation to a teammate from the API, SDKs, CLI and MCP
+* **api:** hold an API key's email to outside addresses for review
+* **api:** outreach loop, mailbox aliases API, auto-reply contacts and per-audience unsubscribes
+* **api:** report feed clicks on the newsletter object
+* **booking:** embeddable, themed booking pages; unread filter; attach by path
+* **booking:** let booking pages require booker email verification
+* **booking:** several lengths, weekly hours with overrides and caps, reminder and follow-up emails
+* **calendar:** search events on the web, in the API and in the Assistant
+* **forwarding:** skip bounces and automatic replies per destination
+* free email verifier page and a dry run for the subscribers batch
+* **inbox:** copy sign-in codes, and accept OTP-Token on sends
+* **inbox:** follow conversations alongside the assignee
+* **inbox:** preview draft attachments, quote history and follow-ups in reply drafts
+* **inbox:** Send and archive (Shift+Cmd+Enter), across web, API, SDKs, CLI and MCP
+* **mailboxes:** allow five actions per inbox rule
+* **mailboxes:** forward from inbox rules; update the Outlook DMARC post
+* **mcp:** answer how-to questions from Shipmail docs with a link
+* **newsletter:** flows, a timeline editor for branching email paths
+* **newsletters:** audience defaults for Publish to, UTM tags and feed title link
+* **newsletters:** gentler list cleanup: keep checks, skip the last-chance email, tracking default per audience
+* **newsletters:** Split by clicks fork in welcome sequences, popup polish
+* **newsletters:** welcome branches on clicks, popup signup forms, pacing per provider
+* **suppressions:** keep a soft-bounce pause beside a later block
+* **transactional:** keep a Reply-To the app sets
+
+
+### Bug Fixes
+
+* **api:** booking branding API, reply attachments, staged content types
+* **api:** make outage retry guidance safe for writes
+* **assistant:** automation drafts only when a reply is due, to the right people
+* **calendar:** let a repeat end, and refuse a repeating event that outlasts its repeat
+* **calendar:** refuse an occurrence id where the change would reach the whole series
+* **inbox:** deleting a folder keeps emails filed in another folder
+* per-audience consent on resubscribe, unsubscribe scope, German out-of-office, DPA update
+* **sending:** mail a person writes ignores soft-bounce pauses; name suppressed recipients
+
 ## 0.9.13 (2026-11-10)
 
 

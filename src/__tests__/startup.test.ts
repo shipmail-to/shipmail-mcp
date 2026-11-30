@@ -19,8 +19,10 @@ function capabilitiesResponse(
       domain_ids: null,
       audience_ids: null,
       resource_semantics: "legacy-intersection",
+      hold_external_sends: false,
     },
     allowed_mcp_tools: allowedMcpTools,
+    aliases: { used: 0, limit: null },
     organization: {
       default_timezone: null,
       ai: { models_enabled: true, automatic_send_enabled: false },

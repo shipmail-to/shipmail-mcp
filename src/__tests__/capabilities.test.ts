@@ -29,9 +29,10 @@ describe("MCP transport capability derivation", () => {
     expect(stdio).toContain("shipmail_prepare_newsletter_asset_upload");
   });
 
-  test("always exposes only the public status and access tools without granted scopes", () => {
+  test("always exposes only the public tools without granted scopes", () => {
     expect([...getAllowedMcpToolNames([], "stdio")]).toEqual([
       "shipmail_status",
+      "shipmail_search_docs",
       "shipmail_get_organization_access",
     ]);
   });

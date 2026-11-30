@@ -33,6 +33,7 @@ function mailboxRow(id: string, address: string) {
     id: `mbx_${id}`,
     domain_id: `dom_${id}`,
     address,
+    email: `${address}@example.com`,
     display_name: null,
     suspended_at: null,
     suspension_reasons: [],

@@ -76,6 +76,17 @@ function bookingPayload() {
     max_advance_days: 30,
     conferencing_provider: "google_meet",
     active: true,
+    notify_host: true,
+    require_email_verification: false,
+    questions: [{ id: "q_company", label: "Company", type: "text", required: false }],
+    duration_options: [],
+    weekly_hours: [{ day: 1, start_minutes: 540, end_minutes: 1020 }],
+    date_overrides: [],
+    max_bookings_per_day: null,
+    max_bookings_per_week: null,
+    reminder_minutes_before: null,
+    follow_up_minutes_after: null,
+    follow_up_message: null,
     created_at: "2026-01-01T00:00:00Z",
     updated_at: "2026-01-01T00:00:00Z",
   };
@@ -212,6 +223,43 @@ describe("calendar + booking MCP tools", () => {
     expect(sc.event?.invitation_skipped).toEqual([skipped]);
   });
 
+  test("list_calendar_events forwards the trimmed q search text", async () => {
+    const client = await buildPair(() => ({
+      data: [eventPayload()],
+      pagination: { next_cursor: null, has_more: false },
+    }));
+    await client.callTool({
+      name: "shipmail_list_calendar_events",
+      arguments: {
+        mailbox: ADDRESS,
+        from: "2026-08-01T00:00:00Z",
+        to: "2026-08-08T00:00:00Z",
+        q: "  board review ",
+      },
+    });
+    const url = new URL(captured[0]?.url ?? "");
+    expect(url.pathname).toBe("/api/v1/calendar/events");
+    expect(url.searchParams.get("q")).toBe("board review");
+  });
+
+  test("list_calendar_events rejects an empty q", async () => {
+    const client = await buildPair(() => ({
+      data: [],
+      pagination: { next_cursor: null, has_more: false },
+    }));
+    const result = await client.callTool({
+      name: "shipmail_list_calendar_events",
+      arguments: {
+        mailbox: ADDRESS,
+        from: "2026-08-01T00:00:00Z",
+        to: "2026-08-08T00:00:00Z",
+        q: "   ",
+      },
+    });
+    expect(result.isError).toBe(true);
+    expect(captured).toEqual([]);
+  });
+
   test("get_calendar_event forwards the mailbox query param", async () => {
     const client = await buildPair(() => eventPayload());
     await client.callTool({
@@ -277,6 +325,41 @@ describe("calendar + booking MCP tools", () => {
     expect(url.searchParams.get("days")).toBe("1,3,5");
   });
 
+  test("reads and partially updates booking branding", async () => {
+    const values = {
+      accent: "#2563eb",
+      corners: "soft",
+      show_badge: false,
+      embed_allowed_sites: ["https://example.com"],
+    };
+    const settings = {
+      object: "booking_settings",
+      entitled: true,
+      saved: values,
+      effective: values,
+    };
+    const client = await buildPair(() => settings);
+    try {
+      const get = await client.callTool({ name: "shipmail_get_booking_settings", arguments: {} });
+      const patch = await client.callTool({
+        name: "shipmail_update_booking_settings",
+        arguments: { show_badge: false, idempotency_key: "booking-branding" },
+      });
+      expect(get.structuredContent).toEqual({ booking_settings: settings });
+      expect(patch.structuredContent).toEqual({ booking_settings: settings });
+      expect(captured).toEqual([
+        { url: "https://shipmail.to/api/v1/booking-settings", method: "GET", body: undefined },
+        {
+          url: "https://shipmail.to/api/v1/booking-settings",
+          method: "PATCH",
+          body: { show_badge: false },
+        },
+      ]);
+    } finally {
+      await client.close();
+    }
+  });
+
   test("get_booking_page_slots reads the page's slots for the window", async () => {
     const client = await buildPair(() => ({
       object: "booking_page_slots",
@@ -289,12 +372,18 @@ describe("calendar + booking MCP tools", () => {
     }));
     const result = await client.callTool({
       name: "shipmail_get_booking_page_slots",
-      arguments: { id: "bkp_1", from: "2026-08-03T00:00:00Z", to: "2026-08-10T00:00:00Z" },
+      arguments: {
+        id: "bkp_1",
+        from: "2026-08-03T00:00:00Z",
+        to: "2026-08-10T00:00:00Z",
+        duration: 60,
+      },
     });
     expect(result.isError).toBeFalsy();
     const url = new URL(captured[0]?.url ?? "");
     expect(url.pathname).toBe("/api/v1/booking-pages/bkp_1/slots");
     expect(url.searchParams.get("to")).toBe("2026-08-10T00:00:00Z");
+    expect(url.searchParams.get("duration")).toBe("60");
     const sc = (result.structuredContent ?? {}) as {
       booking_page_slots?: { timezone?: string };
     };
@@ -333,6 +422,28 @@ describe("calendar + booking MCP tools", () => {
     expect(result.isError).toBeFalsy();
     expect(captured[0]?.method).toBe("PATCH");
     expect(captured[0]?.body).toEqual({ conferencing_provider: null });
+  });
+
+  test("update_booking_page sends notify_host and the whole questions list", async () => {
+    const client = await buildPair(() => bookingPayload());
+    const questions = [
+      { id: "q_company", label: "Company", type: "text", required: true },
+      { label: "Phone", type: "phone" },
+    ];
+    const result = await client.callTool({
+      name: "shipmail_update_booking_page",
+      arguments: { id: "bkp_1", notify_host: false, require_email_verification: true, questions },
+    });
+    expect(result.isError).toBeFalsy();
+    expect(captured[0]?.body).toEqual({
+      notify_host: false,
+      require_email_verification: true,
+      questions,
+    });
+    const sc = (result.structuredContent ?? {}) as {
+      booking_page?: { questions?: readonly { id?: string }[] };
+    };
+    expect(sc.booking_page?.questions?.[0]?.id).toBe("q_company");
   });
 
   test("create_booking_link POSTs the ranges and an unlimited max_bookings", async () => {

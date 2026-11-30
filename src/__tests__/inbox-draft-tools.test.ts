@@ -10,6 +10,7 @@ import {
 } from "../capabilities.js";
 import {
   createInboxDraftInputSchema,
+  inboxReplyDraftSchema,
   sendInboxReplyDraftInputSchema,
   updateInboxReplyDraftInputSchema,
 } from "../schemas.js";
@@ -67,6 +68,7 @@ const REPLY_DRAFT = {
   html: "<p>Thanks.</p>",
   text: "Thanks.",
   content_sha256: "a".repeat(64),
+  quote_history: false,
   sent_message_id: null,
   created_at: "2026-10-16T12:00:00.000Z",
   updated_at: "2026-10-16T12:01:00.000Z",
@@ -367,6 +369,12 @@ describe("reply draft tools", () => {
     }
   });
 
+  test("always return quote_history, as the REST API and the SDKs do", () => {
+    expect(inboxReplyDraftSchema.safeParse(REPLY_DRAFT).success).toBe(true);
+    const { quote_history: _quoteHistory, ...withoutFlag } = REPLY_DRAFT;
+    expect(inboxReplyDraftSchema.safeParse(withoutFlag).success).toBe(false);
+  });
+
   test("require a body to update a reply draft", () => {
     const base = { id: MAILBOX_ID, thread_id: "thr_123", draft_id: "drf_123" };
     expect(updateInboxReplyDraftInputSchema.safeParse({ ...base, text: "Hi" }).success).toBe(true);
@@ -377,13 +385,14 @@ describe("reply draft tools", () => {
     ).toBe(false);
   });
 
-  test("sends the approved content hash to the reply draft endpoint", async () => {
+  test("sends the archive option and approved content hash to the reply draft endpoint", async () => {
     const captured: CapturedRequest[] = [];
     const client = await buildPair(captured, undefined, () =>
       Response.json({
         object: "inbox_reply_draft_send",
         draft_id: "drf_123",
         status: "sent",
+        archive: "done",
         message: SENT_MESSAGE,
       }),
     );
@@ -395,17 +404,19 @@ describe("reply draft tools", () => {
         thread_id: "thr_123",
         draft_id: "drf_123",
         expected_content_sha256: "b".repeat(64),
+        archive: true,
         idempotency_key: "send-drf-123",
       },
     });
 
     expect(result.isError).toBeFalsy();
+    expect(JSON.stringify(result.structuredContent)).toContain('"archive":"done"');
     expect(captured).toEqual([
       {
         method: "POST",
         path: `/api/v1/mailboxes/${MAILBOX_ID}/inbox/threads/thr_123/drafts/drf_123/send`,
         idempotencyKey: "send-drf-123",
-        body: { expected_content_sha256: "b".repeat(64) },
+        body: { archive: true, expected_content_sha256: "b".repeat(64) },
       },
     ]);
     expect(

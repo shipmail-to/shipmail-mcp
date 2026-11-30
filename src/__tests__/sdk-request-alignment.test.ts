@@ -127,6 +127,8 @@ type StripAudienceFeedPath<T> = Omit<T, "idempotency_key" | "audience_id">;
 // MCP forces explicit mailbox_id and accepts staged IDs only. The SDK retains
 // deprecated REST base64 attachments for non-MCP callers during this release.
 type SendMessageSdkOnly = "attachments" | "from";
+// MCP reply tools take staged attachment IDs only; inline base64 stays a REST and SDK option.
+type ReplySdkOnly = "attachments";
 
 type Keys<T> = keyof T;
 type KeysMatch<A, B> = [Exclude<Keys<A>, Keys<B>>] extends [never]
@@ -271,10 +273,16 @@ type _SendMessage = AssertTrue<
   >
 >;
 type _ReplyToMessage = AssertTrue<
-  KeysMatch<ReplyToMessageParams, StripMcpOnly<z.infer<typeof replyToMessageInputSchema>>>
+  KeysMatch<
+    Omit<ReplyToMessageParams, ReplySdkOnly>,
+    StripMcpOnly<z.infer<typeof replyToMessageInputSchema>>
+  >
 >;
 type _ReplyToThread = AssertTrue<
-  KeysMatch<ReplyToThreadParams, StripMcpOnly<z.infer<typeof replyToThreadInputSchema>>>
+  KeysMatch<
+    Omit<ReplyToThreadParams, ReplySdkOnly>,
+    StripMcpOnly<z.infer<typeof replyToThreadInputSchema>>
+  >
 >;
 type _CreateNewsletter = AssertTrue<
   KeysMatch<CreateNewsletterParams, StripMcpOnly<z.infer<typeof createNewsletterInputSchema>>>

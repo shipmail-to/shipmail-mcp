@@ -39,6 +39,24 @@ function jsonFetch(payload: unknown, status = 200): StubFetch {
     });
 }
 
+// Answers each API path with its own payload, and 404 for any other.
+function routedFetch(payloads: Readonly<Record<string, unknown>>): StubFetch {
+  return async (input) => {
+    const path = new URL(String(input instanceof Request ? input.url : input)).pathname;
+    const payload = payloads[path.replace("/api/v1", "")];
+    if (payload === undefined) {
+      return new Response(JSON.stringify({ error: { type: "not_found", message: "Not found." } }), {
+        status: 404,
+        headers: { "content-type": "application/json" },
+      });
+    }
+    return new Response(JSON.stringify(payload), {
+      status: 200,
+      headers: { "content-type": "application/json" },
+    });
+  };
+}
+
 function getTextContent(content: unknown): string {
   if (!Array.isArray(content) || content.length === 0) {
     throw new Error("expected at least one content block");
@@ -73,7 +91,7 @@ describe("runtime outputSchema enforcement", () => {
       time: "2026-05-09T00:00:00Z",
       request_id: "req_abc",
     };
-    const { server, client } = buildPair(jsonFetch(valid));
+    const { server, client } = buildPair(routedFetch({ "/status": valid }));
     await connectPair(server, client);
 
     const result = await client.callTool({ name: "shipmail_status", arguments: {} });
@@ -81,6 +99,53 @@ describe("runtime outputSchema enforcement", () => {
     expect(result.isError).toBeFalsy();
     const sc = (result.structuredContent ?? {}) as { status?: typeof valid };
     expect(sc.status).toEqual(valid);
+    expect(sc).not.toHaveProperty("organization_access");
+    expect(sc).not.toHaveProperty("permissions");
+  });
+
+  test("reports the organization, its access and the credential's permissions", async () => {
+    const access = {
+      object: "organization_access",
+      organization: { id: "org_1", name: "Acme", default_timezone: null },
+      plan: "team",
+      has_access: true,
+      trial: { active: false, ends_at: null, eligible: false },
+      mailboxes: { limit: null, used: 4 },
+      newsletters_allowed: true,
+    };
+    const constraints = {
+      mailbox_ids: ["mbx_1"],
+      domain_ids: null,
+      audience_ids: null,
+      resource_semantics: "union-v2",
+      hold_external_sends: true,
+    };
+    const { server, client } = buildPair(
+      routedFetch({
+        "/status": { status: "ok", version: "v1", time: "2026-11-24T00:00:00Z", request_id: "r" },
+        "/organization/access": access,
+        "/capabilities": {
+          capability_version: "1.0",
+          scopes: ["messages:read"],
+          constraints,
+          allowed_mcp_tools: ["shipmail_status"],
+          aliases: { used: 0, limit: null },
+          organization: {
+            default_timezone: null,
+            ai: { models_enabled: true, automatic_send_enabled: false },
+          },
+        },
+      }),
+    );
+    await connectPair(server, client);
+
+    const result = await client.callTool({ name: "shipmail_status", arguments: {} });
+
+    expect(result.isError).toBeFalsy();
+    expect(result.structuredContent).toMatchObject({
+      organization_access: access,
+      permissions: { scopes: ["messages:read"], constraints },
+    });
   });
 
   test("schema violation does not leak the malformed payload to the LLM", async () => {

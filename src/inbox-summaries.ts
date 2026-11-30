@@ -26,6 +26,7 @@ export function toInboxMessageSummary(message: InboxFullMessage): InboxMessage {
     security: message.security,
     category: message.category,
     out_of_office_until: message.out_of_office_until,
+    mentioned_contacts: message.mentioned_contacts,
   };
 }
 

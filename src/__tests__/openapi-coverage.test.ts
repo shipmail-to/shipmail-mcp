@@ -10,13 +10,17 @@ import { z } from "zod/v4";
 
 import { MCP_CAPABILITIES, MCP_PERMISSION_GROUPS, MCP_TOOL_NAMES } from "../capabilities.js";
 import {
+  addSubscribersBatchInputSchema,
   audienceFeedSchema,
   audienceSchema,
   automationTestSchema,
   createCustomerInputSchema,
   createEventQueueInputSchema,
+  createMailboxAliasInputSchema,
   createMailboxForwardingInputSchema,
   createNewsletterDomainInputSchema,
+  createNewsletterFlowEmailInputSchema,
+  createNewsletterFlowInputSchema,
   createNewsletterInputSchema,
   createNewsletterSenderIdentityInputSchema,
   createSmtpCredentialInputSchema,
@@ -26,23 +30,36 @@ import {
   createWebhookInputSchema,
   customerSchema,
   deliveryStatusSchema,
+  docsSearchResultSchema,
   emailCopySchema,
   eventQueueSchema,
   inboxDraftSchema,
   inboxFullMessageSchema,
   inboxMessageSchema,
+  inboxMessagesSchema,
   inboxReplyDraftListSchema,
   inboxReplyDraftSchema,
   inboxThreadAttentionResultSchema,
   inboxThreadSchema,
+  inboxThreadsSchema,
   inboxThreadSummarySchema,
   invitationSchema,
   inviteMemberInputSchema,
+  mailboxAliasSchema,
+  mailboxForwardingSchema,
   memberMailboxAccessSchema,
   memberSchema,
   messageAnalyticsSchema,
   messageSchema,
   newsletterDomainSchema,
+  newsletterFlowDetailSchema,
+  newsletterFlowEmailSchema,
+  newsletterFlowGraphSchema,
+  newsletterFlowRunSchema,
+  newsletterFlowSchema,
+  newsletterFlowStartResultSchema,
+  newsletterFlowStatsSchema,
+  newsletterFlowVersionSchema,
   newsletterPreviewSchema,
   newsletterRecipientSchema,
   newsletterSenderIdentitySchema,
@@ -50,12 +67,20 @@ import {
   organizationAiSettingsSchema,
   organizationSchema,
   previewTemplateInputSchema,
+  publishNewsletterFlowInputSchema,
+  publishNewsletterFlowOutputSchema,
+  removeSuppressionsBatchInputSchema,
   renderedTemplateSchema,
   replyScanCandidateSchema,
+  saveNewsletterFlowDraftInputSchema,
   sendInboxReplyDraftInputSchema,
   sendMessageInputSchema,
   smtpCredentialSchema,
+  startNewsletterFlowRunsInputSchema,
+  startNewsletterFlowRunsOutputSchema,
+  subscriberResultSchema,
   subscriberSchema,
+  suppressionRemovalResultSchema,
   suppressionRemovalSchema,
   suppressionSchema,
   templateSchema,
@@ -65,10 +90,13 @@ import {
   transactionalDnsRecordSchema,
   transactionalDomainSchema,
   transactionalSenderSchema,
+  unsubscribeSubscriberInputSchema,
   updateAudienceFeedInputSchema,
   updateAudienceInputSchema,
   updateCustomerInputSchema,
   updateInboxReplyDraftInputSchema,
+  updateNewsletterFlowEmailInputSchema,
+  updateNewsletterFlowInputSchema,
   updateNewsletterInputSchema,
   updateNewsletterSenderIdentityInputSchema,
   updateOrganizationAiSettingsInputSchema,
@@ -100,12 +128,15 @@ const INTENTIONALLY_EXCLUDED: Readonly<Record<string, string>> = {
     "Import completion belongs to the raw multipart upload flow outside a JSON MCP tool call.",
   abortMailboxImportUpload:
     "Import upload cleanup belongs to the raw multipart upload flow outside a JSON MCP tool call.",
+  setMemberManageOnly:
+    "Switching a person to Manage only revokes their credentials, MCP connections included, so a person makes the change outside an MCP tool call.",
 };
 
 const operationSchema = z
   .object({
     operationId: z.string().optional(),
     "x-scope": z.string().optional(),
+    "x-conditional-scopes": z.record(z.string(), z.array(z.string())).optional(),
   })
   .passthrough();
 const openApiSchema = z.object({
@@ -126,6 +157,16 @@ const openApiSchema = z.object({
 });
 
 const OPENAPI_SCHEMA_COVERAGE = [
+  {
+    componentName: "DocsSearchResult",
+    mcpKeys: docsSearchResultSchema.keyof().options,
+    mcpOnlyKeys: [],
+  },
+  {
+    componentName: "UnsubscribeSubscriberRequest",
+    mcpKeys: unsubscribeSubscriberInputSchema.keyof().options,
+    mcpOnlyKeys: ["audience_id", "subscriber_id", "idempotency_key"],
+  },
   {
     componentName: "AutomationTest",
     mcpKeys: automationTestSchema.keyof().options,
@@ -200,9 +241,24 @@ const OPENAPI_SCHEMA_COVERAGE = [
     mcpOnlyKeys: ["idempotency_key"],
   },
   {
+    componentName: "CreateMailboxAliasRequest",
+    mcpKeys: createMailboxAliasInputSchema.keyof().options,
+    mcpOnlyKeys: ["id", "idempotency_key"],
+  },
+  {
+    componentName: "MailboxAlias",
+    mcpKeys: mailboxAliasSchema.keyof().options,
+    mcpOnlyKeys: [],
+  },
+  {
     componentName: "CreateMailboxForwardingRequest",
     mcpKeys: createMailboxForwardingInputSchema.keyof().options,
     mcpOnlyKeys: ["id", "idempotency_key"],
+  },
+  {
+    componentName: "MailboxForwarding",
+    mcpKeys: mailboxForwardingSchema.keyof().options,
+    mcpOnlyKeys: [],
   },
   {
     componentName: "NewsletterDomain",
@@ -235,6 +291,16 @@ const OPENAPI_SCHEMA_COVERAGE = [
     mcpOnlyKeys: [],
   },
   {
+    componentName: "AddSubscribersBatchRequest",
+    mcpKeys: addSubscribersBatchInputSchema.keyof().options,
+    mcpOnlyKeys: ["audience_id", "idempotency_key"],
+  },
+  {
+    componentName: "SubscriberResult",
+    mcpKeys: subscriberResultSchema.keyof().options,
+    mcpOnlyKeys: [],
+  },
+  {
     componentName: "Suppression",
     mcpKeys: suppressionSchema.keyof().options,
     mcpOnlyKeys: [],
@@ -242,6 +308,16 @@ const OPENAPI_SCHEMA_COVERAGE = [
   {
     componentName: "SuppressionRemoval",
     mcpKeys: suppressionRemovalSchema.keyof().options,
+    mcpOnlyKeys: [],
+  },
+  {
+    componentName: "SuppressionRemovalResult",
+    mcpKeys: suppressionRemovalResultSchema.keyof().options,
+    mcpOnlyKeys: [],
+  },
+  {
+    componentName: "RemoveSuppressionsBatchRequest",
+    mcpKeys: removeSuppressionsBatchInputSchema.keyof().options,
     mcpOnlyKeys: [],
   },
   {
@@ -261,6 +337,91 @@ const OPENAPI_SCHEMA_COVERAGE = [
   },
   // Every object that names a conversation, so `conversation_id` cannot be
   // added on one side of the contract and forgotten on the other.
+  {
+    componentName: "NewsletterFlow",
+    mcpKeys: newsletterFlowSchema.keyof().options,
+    mcpOnlyKeys: [],
+  },
+  {
+    componentName: "NewsletterFlowDetail",
+    mcpKeys: newsletterFlowDetailSchema.keyof().options,
+    mcpOnlyKeys: [],
+  },
+  {
+    componentName: "NewsletterFlowGraph",
+    mcpKeys: newsletterFlowGraphSchema.keyof().options,
+    mcpOnlyKeys: [],
+  },
+  {
+    componentName: "NewsletterFlowVersion",
+    mcpKeys: newsletterFlowVersionSchema.keyof().options,
+    mcpOnlyKeys: [],
+  },
+  {
+    componentName: "NewsletterFlowEmail",
+    mcpKeys: newsletterFlowEmailSchema.keyof().options,
+    mcpOnlyKeys: [],
+  },
+  {
+    componentName: "NewsletterFlowRun",
+    mcpKeys: newsletterFlowRunSchema.keyof().options,
+    mcpOnlyKeys: [],
+  },
+  {
+    componentName: "NewsletterFlowStats",
+    mcpKeys: newsletterFlowStatsSchema.keyof().options,
+    mcpOnlyKeys: [],
+  },
+  {
+    componentName: "NewsletterFlowStartResult",
+    mcpKeys: newsletterFlowStartResultSchema.keyof().options,
+    mcpOnlyKeys: [],
+  },
+  {
+    componentName: "PublishNewsletterFlowResponse",
+    mcpKeys: publishNewsletterFlowOutputSchema.keyof().options,
+    mcpOnlyKeys: [],
+  },
+  {
+    componentName: "StartNewsletterFlowRunsResponse",
+    mcpKeys: startNewsletterFlowRunsOutputSchema.keyof().options,
+    mcpOnlyKeys: [],
+  },
+  {
+    componentName: "CreateNewsletterFlowRequest",
+    mcpKeys: createNewsletterFlowInputSchema.keyof().options,
+    mcpOnlyKeys: ["idempotency_key"],
+  },
+  {
+    componentName: "UpdateNewsletterFlowRequest",
+    mcpKeys: updateNewsletterFlowInputSchema.keyof().options,
+    mcpOnlyKeys: ["id", "idempotency_key"],
+  },
+  {
+    componentName: "SaveNewsletterFlowDraftRequest",
+    mcpKeys: saveNewsletterFlowDraftInputSchema.keyof().options,
+    mcpOnlyKeys: ["id", "idempotency_key"],
+  },
+  {
+    componentName: "PublishNewsletterFlowRequest",
+    mcpKeys: publishNewsletterFlowInputSchema.keyof().options,
+    mcpOnlyKeys: ["id", "idempotency_key"],
+  },
+  {
+    componentName: "SaveNewsletterFlowEmailRequest",
+    mcpKeys: createNewsletterFlowEmailInputSchema.keyof().options,
+    mcpOnlyKeys: ["id", "idempotency_key"],
+  },
+  {
+    componentName: "SaveNewsletterFlowEmailRequest",
+    mcpKeys: updateNewsletterFlowEmailInputSchema.keyof().options,
+    mcpOnlyKeys: ["id", "newsletter_id", "idempotency_key"],
+  },
+  {
+    componentName: "StartNewsletterFlowRunsRequest",
+    mcpKeys: startNewsletterFlowRunsInputSchema.keyof().options,
+    mcpOnlyKeys: ["id", "idempotency_key"],
+  },
   { componentName: "Message", mcpKeys: messageSchema.keyof().options, mcpOnlyKeys: [] },
   {
     componentName: "MessageAnalytics",
@@ -269,6 +430,8 @@ const OPENAPI_SCHEMA_COVERAGE = [
   },
   { componentName: "Thread", mcpKeys: threadSchema.keyof().options, mcpOnlyKeys: [] },
   { componentName: "InboxMessage", mcpKeys: inboxMessageSchema.keyof().options, mcpOnlyKeys: [] },
+  { componentName: "InboxMessages", mcpKeys: inboxMessagesSchema.keyof().options, mcpOnlyKeys: [] },
+  { componentName: "InboxThreads", mcpKeys: inboxThreadsSchema.keyof().options, mcpOnlyKeys: [] },
   {
     componentName: "InboxFullMessage",
     mcpKeys: inboxFullMessageSchema.keyof().options,
@@ -526,6 +689,24 @@ describe("OpenAPI, capability registry, and MCP registration", () => {
         expect(knownScopes.has(capability.requiredScope)).toBe(true);
         expect(operations.get(capability.operationId)).toBe(capability.requiredScope);
       }
+    }
+  });
+
+  test("reply tools document the conditional archive scope", () => {
+    const { paths } = readOpenApiDocument();
+    const replyPaths = [
+      "/messages/{id}/reply",
+      "/threads/{id}/reply",
+      "/mailboxes/{id}/inbox/messages/{message_id}/reply",
+      "/mailboxes/{id}/inbox/threads/{thread_id}/reply",
+      "/mailboxes/{id}/inbox/threads/{thread_id}/drafts/{draft_id}/send",
+    ];
+    for (const route of replyPaths) {
+      const operation = operationSchema.parse(paths[route]?.post);
+      expect(operation["x-conditional-scopes"]?.["archive"]).toEqual(["messages:write"]);
+      expect(
+        MCP_CAPABILITIES.some((capability) => capability.operationId === operation.operationId),
+      ).toBe(true);
     }
   });
 

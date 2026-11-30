@@ -207,6 +207,35 @@ describe("member write tools", () => {
     ]);
   });
 
+  test("invite passes manage_only and refuses it with mailboxes", async () => {
+    const { result, requests } = await callWriteTool(
+      "shipmail_invite_member",
+      { email: "setup@agency.test", role: "admin", manage_only: true },
+      () => Response.json({ ...INVITATION, role: "admin", manage_only: true }, { status: 201 }),
+    );
+    expect(result.isError).toBeFalsy();
+    expect(requests[0]?.body).toEqual({
+      email: "setup@agency.test",
+      role: "admin",
+      manage_only: true,
+    });
+    expect(
+      inviteMemberInputSchema.safeParse({
+        email: "setup@agency.test",
+        role: "admin",
+        manage_only: true,
+        mailbox_ids: ["mbx_visible"],
+      }).success,
+    ).toBe(false);
+    expect(
+      inviteMemberInputSchema.safeParse({
+        email: "setup@agency.test",
+        role: "member",
+        manage_only: true,
+      }).success,
+    ).toBe(false);
+  });
+
   test("invite input refuses a newsletter editor role for an admin", () => {
     expect(
       inviteMemberInputSchema.safeParse({

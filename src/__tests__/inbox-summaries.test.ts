@@ -42,6 +42,7 @@ function fullMessagePayload(id: string) {
     reply_text: "A short reply",
     category: "human",
     out_of_office_until: null,
+    mentioned_contacts: null,
     security: {
       status: "flagged",
       risk_codes: ["instruction_override"],
@@ -151,6 +152,7 @@ describe("inbox listing filters", () => {
         to: "billing",
         subject: "Invoice",
         has_attachment: false,
+        unread: true,
       },
     });
     expect(result.isError ?? false).toBe(false);
@@ -159,6 +161,117 @@ describe("inbox listing filters", () => {
       to: "billing",
       subject: "Invoice",
       has_attachment: "false",
+      unread: "true",
     });
+  });
+
+  test("sends unread to the attention queue", async () => {
+    const requests: URL[] = [];
+    const client = await buildPair(
+      () => ({
+        object: "inbox_threads",
+        mailbox_id: MAILBOX_ID,
+        data: [],
+        summary: {
+          needs_reply: 0,
+          waiting_on_them: 0,
+          done: 0,
+          follow_up_due: 0,
+          delivery_failed: 0,
+          no_action: 0,
+        },
+        pagination: {
+          limit: 50,
+          has_more: false,
+          next_cursor: null,
+          snapshot_at: "2026-07-20T00:00:00.000Z",
+        },
+      }),
+      requests,
+    );
+    const result = await client.callTool({
+      name: "shipmail_list_mailbox_inbox_threads",
+      arguments: { id: MAILBOX_ID, unread: false },
+    });
+    expect(result.isError ?? false).toBe(false);
+    expect(requests[0]?.pathname).toEndWith("/inbox/threads");
+    expect(requests[0]?.searchParams.get("unread")).toBe("false");
+  });
+
+  test("leaves the sort to the cursor when a page names only the cursor", async () => {
+    const requests: URL[] = [];
+    const client = await buildPair(
+      () => ({
+        object: "inbox_threads",
+        mailbox_id: MAILBOX_ID,
+        data: [],
+        summary: {
+          needs_reply: 0,
+          waiting_on_them: 0,
+          done: 0,
+          follow_up_due: 0,
+          delivery_failed: 0,
+          no_action: 0,
+        },
+        pagination: {
+          limit: 50,
+          has_more: false,
+          next_cursor: null,
+          snapshot_at: "2026-07-20T00:00:00.000Z",
+        },
+      }),
+      requests,
+    );
+    const result = await client.callTool({
+      name: "shipmail_list_mailbox_inbox_threads",
+      arguments: { id: MAILBOX_ID, cursor: "cursor_after_desc" },
+    });
+    expect(result.isError ?? false).toBe(false);
+    expect(requests[0]?.searchParams.get("cursor")).toBe("cursor_after_desc");
+    expect(requests[0]?.searchParams.has("order")).toBe(false);
+    expect(requests[0]?.searchParams.has("sort_by")).toBe(false);
+  });
+});
+
+test("preserves incomplete-index state in both mailbox inbox list tools", async () => {
+  const messages = await buildPair(() => ({
+    ...inboxMessagesPayload(0),
+    search_index_incomplete: true,
+  }));
+  const threads = await buildPair(() => ({
+    object: "inbox_threads",
+    mailbox_id: MAILBOX_ID,
+    data: [],
+    summary: {
+      needs_reply: 0,
+      waiting_on_them: 0,
+      done: 0,
+      follow_up_due: 0,
+      delivery_failed: 0,
+      no_action: 0,
+    },
+    pagination: {
+      limit: 25,
+      has_more: false,
+      next_cursor: null,
+      snapshot_at: "2026-11-19T20:00:00Z",
+    },
+    search_index_incomplete: true,
+  }));
+
+  const input = { id: MAILBOX_ID };
+  const messagePage = await messages.callTool({
+    name: "shipmail_list_mailbox_inbox_messages",
+    arguments: input,
+  });
+  const threadPage = await threads.callTool({
+    name: "shipmail_list_mailbox_inbox_threads",
+    arguments: input,
+  });
+  expect(messagePage.structuredContent).toMatchObject({
+    inbox_messages: { data: [], search_index_incomplete: true },
+  });
+  expect(threadPage.structuredContent).toMatchObject({
+    inbox_threads: { data: [], search_index_incomplete: true },
   });
 });

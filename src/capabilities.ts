@@ -14,6 +14,7 @@ export const MCP_PERMISSION_GROUP_NAMES = [
   "calendar_read",
   "calendar_write",
   "booking_pages",
+  "booking_appearance",
   "forwarding",
   "mailbox_rules",
   "members",
@@ -141,6 +142,14 @@ export const MCP_PERMISSION_GROUPS = [
     persistent: true,
   },
   {
+    name: "booking_appearance",
+    label: "Booking appearance",
+    description:
+      "Read and change the booking accent, corners, Shipmail badge and the sites allowed to embed booking pages.",
+    scopes: ["booking_settings:read", "booking_settings:write"],
+    persistent: true,
+  },
+  {
     name: "forwarding",
     label: "Mailbox forwarding",
     description: "Read and manage persistent forwarding destinations.",
@@ -256,6 +265,7 @@ type CapabilityRow = readonly [
 
 const CAPABILITY_ROWS = [
   ["shipmail_status", "getStatus", "public"],
+  ["shipmail_search_docs", "searchDocs", "public"],
   ["shipmail_get_organization_access", "getOrganizationAccess", "public"],
   ["shipmail_get_organization", "getOrganization", "organization:read"],
   ["shipmail_update_organization", "updateOrganization", "organization:write"],
@@ -341,6 +351,9 @@ const CAPABILITY_ROWS = [
   ["shipmail_update_inbox_message", "updateMailboxInboxMessage", "messages:write"],
   ["shipmail_move_inbox_message", "moveMailboxInboxMessage", "messages:write"],
   ["shipmail_delete_inbox_message", "deleteMailboxInboxMessage", "messages:write"],
+  ["shipmail_list_mailbox_aliases", "listMailboxAliases", "mailboxes:read"],
+  ["shipmail_create_mailbox_alias", "createMailboxAlias", "mailboxes:write"],
+  ["shipmail_delete_mailbox_alias", "deleteMailboxAlias", "mailboxes:write"],
   ["shipmail_list_mailbox_forwarding", "listMailboxForwarding", "mailbox_forwarding:read"],
   ["shipmail_create_mailbox_forwarding", "createMailboxForwarding", "mailbox_forwarding:write"],
   ["shipmail_delete_mailbox_forwarding", "deleteMailboxForwarding", "mailbox_forwarding:write"],
@@ -361,6 +374,7 @@ const CAPABILITY_ROWS = [
   ["shipmail_compose_message_with_file", "prepareStagedAttachmentUpload", "messages:send"],
   ["shipmail_prepare_staged_attachment_upload", "prepareStagedAttachmentUpload", "messages:send"],
   ["shipmail_send_message", "sendMessage", "messages:send"],
+  ["shipmail_send_message_batch", "sendMessageBatch", "messages:send"],
   ["shipmail_list_scheduled_messages", "listScheduledMessages", "messages:read"],
   ["shipmail_get_scheduled_message", "getScheduledMessage", "messages:read"],
   ["shipmail_update_scheduled_message", "updateScheduledMessage", "messages:send"],
@@ -400,6 +414,7 @@ const CAPABILITY_ROWS = [
   ["shipmail_list_suppressions", "listSuppressions", "suppressions:read"],
   ["shipmail_add_suppression", "createSuppression", "suppressions:write"],
   ["shipmail_remove_suppression", "removeSuppression", "suppressions:write"],
+  ["shipmail_remove_suppressions_batch", "removeSuppressionsBatch", "suppressions:write"],
   ["shipmail_resubscribe_newsletter_opt_out", "resubscribeNewsletterOptOut", "audiences:write"],
   ["shipmail_list_customers", "listCustomers", "customers:read"],
   ["shipmail_get_customer", "getCustomer", "customers:read"],
@@ -498,6 +513,20 @@ const CAPABILITY_ROWS = [
   ["shipmail_schedule_newsletter", "scheduleNewsletter", "newsletters:write"],
   ["shipmail_cancel_newsletter", "cancelNewsletter", "newsletters:write"],
   ["shipmail_resume_newsletter", "resumeNewsletter", "newsletters:write"],
+  ["shipmail_list_newsletter_flows", "listNewsletterFlows", "newsletters:read"],
+  ["shipmail_create_newsletter_flow", "createNewsletterFlow", "newsletters:write"],
+  ["shipmail_get_newsletter_flow", "getNewsletterFlow", "newsletters:read"],
+  ["shipmail_update_newsletter_flow", "updateNewsletterFlow", "newsletters:write"],
+  ["shipmail_delete_newsletter_flow", "deleteNewsletterFlow", "newsletters:write"],
+  ["shipmail_save_newsletter_flow_draft", "saveNewsletterFlowDraft", "newsletters:write"],
+  ["shipmail_publish_newsletter_flow", "publishNewsletterFlow", "newsletters:write"],
+  ["shipmail_resume_newsletter_flow", "resumeNewsletterFlow", "newsletters:write"],
+  ["shipmail_create_newsletter_flow_email", "createNewsletterFlowEmail", "newsletters:write"],
+  ["shipmail_update_newsletter_flow_email", "updateNewsletterFlowEmail", "newsletters:write"],
+  ["shipmail_get_newsletter_flow_stats", "getNewsletterFlowStats", "newsletters:read"],
+  ["shipmail_list_newsletter_flow_runs", "listNewsletterFlowRuns", "newsletters:read"],
+  ["shipmail_start_newsletter_flow_runs", "startNewsletterFlowRuns", "newsletters:write"],
+  ["shipmail_stop_newsletter_flow_run", "stopNewsletterFlowRun", "newsletters:write"],
   ["shipmail_get_welcome_sequence", "getWelcomeSequence", "newsletters:read"],
   ["shipmail_update_welcome_sequence", "updateWelcomeSequence", "newsletters:write"],
   ["shipmail_create_welcome_step", "createWelcomeStep", "newsletters:write"],
@@ -510,6 +539,8 @@ const CAPABILITY_ROWS = [
   ["shipmail_update_calendar_event", "updateCalendarEvent", "calendar:write"],
   ["shipmail_delete_calendar_event", "deleteCalendarEvent", "calendar:write"],
   ["shipmail_get_calendar_availability", "getCalendarAvailability", "calendar:read"],
+  ["shipmail_get_booking_settings", "getBookingSettings", "booking_settings:read"],
+  ["shipmail_update_booking_settings", "updateBookingSettings", "booking_settings:write"],
   ["shipmail_list_booking_pages", "listBookingPages", "booking_pages:read"],
   ["shipmail_create_booking_page", "createBookingPage", "booking_pages:write"],
   ["shipmail_get_booking_page", "getBookingPage", "booking_pages:read"],
@@ -564,6 +595,7 @@ const DESTRUCTIVE_PREFIXES = [
 ] as const;
 
 const DESTRUCTIVE_TOOLS: ReadonlySet<string> = new Set([
+  "shipmail_stop_newsletter_flow_run",
   "shipmail_create_mailbox_app_password",
   "shipmail_create_smtp_credential",
   "shipmail_create_mailbox_export",
@@ -575,6 +607,7 @@ const DESTRUCTIVE_TOOLS: ReadonlySet<string> = new Set([
 
 const EXTERNAL_WRITE_TOOLS: ReadonlySet<string> = new Set([
   "shipmail_send_message",
+  "shipmail_send_message_batch",
   "shipmail_respond_to_invitation",
   "shipmail_send_inbox_reply_draft",
   "shipmail_reply_to_inbox_message",
@@ -589,6 +622,11 @@ const EXTERNAL_WRITE_TOOLS: ReadonlySet<string> = new Set([
   "shipmail_send_newsletter_test",
   "shipmail_invite_member",
   "shipmail_schedule_newsletter",
+  "shipmail_update_newsletter_flow",
+  "shipmail_publish_newsletter_flow",
+  "shipmail_resume_newsletter_flow",
+  "shipmail_update_newsletter_flow_email",
+  "shipmail_start_newsletter_flow_runs",
   "shipmail_update_welcome_sequence",
   "shipmail_create_welcome_step",
   "shipmail_update_welcome_step",
@@ -600,6 +638,10 @@ const EXTERNAL_WRITE_TOOLS: ReadonlySet<string> = new Set([
 ]);
 
 const SERVER_DERIVED_RECIPIENT_TOOLS: ReadonlySet<string> = new Set([
+  "shipmail_update_newsletter_flow",
+  "shipmail_publish_newsletter_flow",
+  "shipmail_resume_newsletter_flow",
+  "shipmail_update_newsletter_flow_email",
   "shipmail_respond_to_invitation",
   "shipmail_send_inbox_reply_draft",
   "shipmail_reply_to_inbox_message",
@@ -609,7 +651,9 @@ const SERVER_DERIVED_RECIPIENT_TOOLS: ReadonlySet<string> = new Set([
 ]);
 
 const CALLER_SUPPLIED_RECIPIENT_TOOLS: ReadonlySet<string> = new Set([
+  "shipmail_start_newsletter_flow_runs",
   "shipmail_send_message",
+  "shipmail_send_message_batch",
   "shipmail_create_draft",
   "shipmail_update_draft",
   "shipmail_create_mailbox_forwarding",
@@ -651,6 +695,7 @@ function permissionGroupFor(
   if (requiredScope === "members:write") return "team_admin";
   if (requiredScope.startsWith("members:")) return "members";
   if (requiredScope.startsWith("organization:")) return "organization_settings";
+  if (requiredScope.startsWith("booking_settings:")) return "booking_appearance";
   if (requiredScope.startsWith("webhooks:")) return "webhooks";
   if (requiredScope.startsWith("newsletters:")) return "newsletters";
   if (requiredScope.startsWith("audiences:")) return "audiences";
@@ -706,13 +751,16 @@ function durationFor(toolName: McpToolName): McpCapabilityDuration {
     toolName.includes("webhook") ||
     toolName.includes("event_queue") ||
     toolName.includes("booking_page") ||
+    toolName.includes("booking_settings") ||
     toolName.includes("booking_link") ||
-    toolName.includes("automation")
+    toolName.includes("automation") ||
+    (toolName.includes("newsletter_flow") && !toolName.includes("_run"))
   ) {
     return "persistent";
   }
   if (
     toolName === "shipmail_send_message" ||
+    toolName === "shipmail_send_message_batch" ||
     toolName.includes("schedule_") ||
     toolName.includes("scheduled_message")
   ) {
@@ -737,6 +785,7 @@ function idempotencyFor(
   if (
     DESTRUCTIVE_PREFIXES.some((prefix) => toolName.startsWith(prefix)) ||
     toolName === "shipmail_ack_event_queue_events" ||
+    toolName === "shipmail_stop_newsletter_flow_run" ||
     toolName.startsWith("shipmail_suspend_") ||
     toolName.startsWith("shipmail_resume_")
   ) {

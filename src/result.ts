@@ -44,15 +44,39 @@ export function jsonResult(
 
 function formatShipmailError(error: ShipmailError): string {
   const parts: string[] = [];
-  const isSafeMessage = error.type !== undefined && SAFE_ERROR_TYPES.has(error.type);
-  if (isSafeMessage) {
+  const isSafeMessage =
+    !error.outcomeUnknown &&
+    error.status !== 503 &&
+    error.type !== undefined &&
+    SAFE_ERROR_TYPES.has(error.type);
+  if (error.outcomeUnknown) {
+    parts.push(
+      "Shipmail could not confirm the outcome. Check the original operation before submitting it again.",
+    );
+  } else if (error.status === 503) {
+    parts.push("Shipmail is temporarily unavailable. Check https://status.shipmail.to.");
+  } else if (isSafeMessage) {
     parts.push(sanitizeString(error.message, MAX_ERROR_MESSAGE_LENGTH));
   } else {
-    parts.push("Shipmail request failed. Contact Shipmail support with the request_id below.");
+    parts.push("Shipmail request failed. Contact Shipmail support if the problem continues.");
   }
-  if (error.type) parts.push(`type=${error.type}`);
+  if (
+    error.retryable &&
+    error.retryAfter !== undefined &&
+    Number.isSafeInteger(Math.ceil(error.retryAfter)) &&
+    error.retryAfter >= 0
+  ) {
+    parts.push(`retry_after=${Math.ceil(error.retryAfter)} seconds`);
+  }
+  if (error.type && (isSafeMessage || error.type === "internal_error"))
+    parts.push(`type=${error.type}`);
   if (error.status !== undefined) parts.push(`status=${error.status}`);
-  if (error.requestId) parts.push(`request_id=${error.requestId}`);
+  if (error.code && (isSafeMessage || error.code === "service_unavailable")) {
+    parts.push(`code=${sanitizeString(error.code, 64)}`);
+  }
+  if (error.requestId && /^req_[a-zA-Z0-9_-]{1,100}$/.test(error.requestId)) {
+    parts.push(`request_id=${error.requestId}`);
+  }
   // The tracking row an interrupted send left behind. Without it the agent is
   // told to reconcile and given nothing to reconcile against.
   if (error instanceof ReconciliationRequiredError && error.messageId) {
@@ -96,7 +120,13 @@ function safeActionUrl(value: string | undefined): string | null {
   } catch {
     return null;
   }
-  if (parsed.protocol !== "https:" && parsed.protocol !== "http:") return null;
+  if (
+    parsed.origin !== "https://shipmail.to" ||
+    parsed.username ||
+    parsed.password ||
+    !["/billing", "/domains/review"].includes(parsed.pathname)
+  )
+    return null;
   return sanitizeString(parsed.href, 500);
 }
 

@@ -6,6 +6,7 @@ import { ShipmailClient } from "shipmail";
 import {
   addSuppressionInputSchema,
   listSuppressionsInputSchema,
+  removeSuppressionsBatchInputSchema,
   suppressionOutputSchema,
 } from "../schemas.js";
 import { registerTools } from "../tools.js";
@@ -16,6 +17,8 @@ const SUPPRESSION = {
   reason: "manual",
   scope: "marketing",
   expires_at: null,
+  paused: false,
+  paused_until: null,
   created_at: "2026-10-14T10:00:00.000Z",
   source: "suppression",
 } as const;
@@ -26,6 +29,8 @@ const OPTOUT = {
   reason: "unsubscribe",
   scope: "marketing",
   expires_at: null,
+  paused: false,
+  paused_until: null,
   created_at: "2026-10-15T10:00:00.000Z",
   source: "newsletter_optout",
   newsletter_id: "nws_1",
@@ -220,6 +225,44 @@ describe("shipmail_remove_suppression", () => {
     expect(result.isError).toBe(true);
     expect(JSON.stringify(result.content)).toContain("unsubscribed from your newsletters");
     expect(JSON.stringify(result.content)).toContain("type=conflict");
+  });
+});
+
+describe("shipmail_remove_suppressions_batch", () => {
+  test("normalizes the addresses and refuses an empty or oversized list", () => {
+    expect(removeSuppressionsBatchInputSchema.parse({ emails: [" A@Example.COM "] })).toEqual({
+      emails: ["a@example.com"],
+    });
+    expect(() => removeSuppressionsBatchInputSchema.parse({ emails: [] })).toThrow();
+    expect(() => removeSuppressionsBatchInputSchema.parse({ emails: ["not-an-email"] })).toThrow();
+    const tooMany = Array.from({ length: 501 }, (_, index) => `p${index}@example.com`);
+    expect(() => removeSuppressionsBatchInputSchema.parse({ emails: tooMany })).toThrow();
+  });
+
+  test("posts the addresses and returns one result per address", async () => {
+    const results = [
+      { email_address: "person@example.com", outcome: "removed", newsletter_optout_remains: false },
+      {
+        email_address: "reader@example.com",
+        outcome: "skipped_consent_opt_out",
+        newsletter_optout_remains: true,
+      },
+    ];
+    const { result, requests } = await callTool(
+      "shipmail_remove_suppressions_batch",
+      { emails: ["person@example.com", "reader@example.com"] },
+      () => Response.json({ results }),
+    );
+    expect(result.isError).toBeFalsy();
+    expect(result.structuredContent).toEqual({ results });
+    expect(requests).toEqual([
+      {
+        method: "POST",
+        path: "/api/v1/suppressions/batch-remove",
+        search: "",
+        body: { emails: ["person@example.com", "reader@example.com"] },
+      },
+    ]);
   });
 });
 

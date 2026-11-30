@@ -43,6 +43,7 @@ function newsletterPayload() {
     add_utm_tags: false,
     opened_count: null,
     clicked_count: null,
+    feed_click_count: null,
     send_limit: null,
     held_count: 0,
     subject_b: null,
@@ -85,6 +86,7 @@ function welcomeStepPayload() {
     audience_id: "aud_123",
     position: 1,
     wait_minutes: 0,
+    condition: "not_clicked",
     sender_identity_id: null,
     subject: "Welcome",
     preview_text: null,
@@ -266,6 +268,37 @@ describe("newsletter MCP tools", () => {
     expect(result.isError).toBeFalsy();
     expect(captured[0]?.body).toContain(JSON.stringify({ type: "code", code: MULTILINE_CODE }));
     expect(JSON.stringify(result.structuredContent)).toContain(JSON.stringify(MULTILINE_CODE));
+  });
+
+  test("passes a welcome email's click condition through and returns it", async () => {
+    const captured: CapturedRequest[] = [];
+    const client = await buildPair(captured);
+
+    const result = await client.callTool({
+      name: "shipmail_create_welcome_step",
+      arguments: {
+        audience_id: "aud_123",
+        subject: "In case you missed it",
+        content_markdown: "Hi",
+        wait_minutes: 1440,
+        condition: "not_clicked",
+      },
+    });
+    const refused = await client.callTool({
+      name: "shipmail_create_welcome_step",
+      arguments: {
+        audience_id: "aud_123",
+        subject: "Welcome",
+        content_markdown: "Hi",
+        condition: "opened",
+      },
+    });
+
+    expect(result.isError).toBeFalsy();
+    expect(JSON.parse(captured[0]?.body ?? "null")).toMatchObject({ condition: "not_clicked" });
+    expect(JSON.stringify(result.structuredContent)).toContain('"condition":"not_clicked"');
+    expect(refused.isError).toBe(true);
+    expect(captured).toHaveLength(1);
   });
 
   test("schedules with a limit and sends to more readers", async () => {

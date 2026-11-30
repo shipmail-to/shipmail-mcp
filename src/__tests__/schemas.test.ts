@@ -48,6 +48,7 @@ import {
   updateCalendarEventInputSchema,
   updateDomainInputSchema,
   updateInboxMessageInputSchema,
+  updateInboxThreadAttentionInputSchema,
   updateMailboxDeliveryRoutingInputSchema,
   updateMailboxFolderInputSchema,
   updateMailboxInputSchema,
@@ -81,6 +82,50 @@ describe("updateAudienceInputSchema email wording", () => {
       updateAudienceInputSchema.safeParse({
         id: "aud_123",
         last_chance_email_copy: { en: { subject: "Still with us?" } },
+      }).success,
+    ).toBe(false);
+  });
+});
+
+describe("updateAudienceInputSchema defaults", () => {
+  test("accepts the tracking default and the last-chance choice", () => {
+    const parsed = updateAudienceInputSchema.parse({
+      id: "aud_123",
+      track_engagement_default: true,
+      cleanup_send_last_chance: false,
+    });
+    expect(parsed.track_engagement_default).toBe(true);
+    expect(parsed.cleanup_send_last_chance).toBe(false);
+    expect(
+      updateAudienceInputSchema.safeParse({ id: "aud_123", cleanup_send_last_chance: "no" })
+        .success,
+    ).toBe(false);
+  });
+});
+
+describe("updateAudienceInputSchema publishing defaults", () => {
+  test("accepts the publishing defaults and clears the feed title link with null", () => {
+    const parsed = updateAudienceInputSchema.parse({
+      id: "aud_123",
+      publish_target_default: "website",
+      add_utm_tags_default: true,
+      feed_entry_url_default: "https://example.com/blog",
+    });
+    expect(parsed.publish_target_default).toBe("website");
+    expect(parsed.add_utm_tags_default).toBe(true);
+    expect(parsed.feed_entry_url_default).toBe("https://example.com/blog");
+    expect(
+      updateAudienceInputSchema.parse({ id: "aud_123", feed_entry_url_default: null })
+        .feed_entry_url_default,
+    ).toBeNull();
+    expect(
+      updateAudienceInputSchema.safeParse({ id: "aud_123", publish_target_default: "everywhere" })
+        .success,
+    ).toBe(false);
+    expect(
+      updateAudienceInputSchema.safeParse({
+        id: "aud_123",
+        feed_entry_url_default: "mailto:hi@example.com",
       }).success,
     ).toBe(false);
   });
@@ -296,10 +341,22 @@ describe("booking page schemas", () => {
       max_advance_days: 30,
       conferencing_provider: "zoom",
       active: true,
+      notify_host: true,
+      require_email_verification: false,
+      questions: [{ id: "q_company", label: "Company", type: "text", required: false }],
+      duration_options: [],
+      weekly_hours: [{ day: 1, start_minutes: 540, end_minutes: 1020 }],
+      date_overrides: [],
+      max_bookings_per_day: null,
+      max_bookings_per_week: null,
+      reminder_minutes_before: null,
+      follow_up_minutes_after: null,
+      follow_up_message: null,
       created_at: "2026-01-01T00:00:00Z",
       updated_at: "2026-01-01T00:00:00Z",
     });
     expect(page.conferencing_provider).toBe("zoom");
+    expect(page.questions[0]?.id).toBe("q_company");
     expect(
       createBookingPageInputSchema.parse({
         name: "Intro",
@@ -325,6 +382,86 @@ describe("booking page schemas", () => {
         conferencing_provider: "teams",
       }),
     ).toThrow();
+  });
+
+  test("accept questions without ids and refuse bad ones", () => {
+    const parsed = updateBookingPageInputSchema.parse({
+      id: "bkp_1",
+      notify_host: false,
+      require_email_verification: true,
+      questions: [{ label: "Company", type: "text" }],
+    });
+    expect(parsed.questions).toEqual([{ label: "Company", type: "text" }]);
+    expect(parsed.notify_host).toBe(false);
+    expect(parsed.require_email_verification).toBe(true);
+    for (const question of [
+      { label: "Age", type: "number" },
+      { label: "", type: "text" },
+      { id: "has space", label: "Company", type: "text" },
+    ]) {
+      expect(
+        updateBookingPageInputSchema.safeParse({ id: "bkp_1", questions: [question] }).success,
+      ).toBe(false);
+    }
+    const tooMany = Array.from({ length: 11 }, (_, index) => ({
+      label: `Question ${index}`,
+      type: "text",
+    }));
+    expect(
+      updateBookingPageInputSchema.safeParse({ id: "bkp_1", questions: tooMany }).success,
+    ).toBe(false);
+  });
+});
+
+describe("booking page scheduling schemas", () => {
+  test("create accepts weekly hours without the legacy window", () => {
+    const parsed = createBookingPageInputSchema.parse({
+      name: "Consult",
+      mailbox: "hello@example.com",
+      slug: "consult",
+      duration_minutes: 30,
+      duration_options: [15, 30, 60],
+      timezone: "Europe/Lisbon",
+      weekly_hours: [
+        { day: 1, start_minutes: 540, end_minutes: 720 },
+        { day: 1, start_minutes: 780, end_minutes: 1020 },
+      ],
+      date_overrides: [{ start_date: "2026-12-24", end_date: "2026-12-26", intervals: [] }],
+      max_bookings_per_day: 4,
+      reminder_minutes_before: 1440,
+      follow_up_minutes_after: 60,
+      follow_up_message: "Thanks for your time.",
+    });
+    expect(parsed.weekly_hours).toHaveLength(2);
+    expect(parsed.availability_days).toBeUndefined();
+  });
+
+  test("update turns limits and emails off with null", () => {
+    const parsed = updateBookingPageInputSchema.parse({
+      id: "bkp_1",
+      max_bookings_per_week: null,
+      reminder_minutes_before: null,
+      follow_up_minutes_after: null,
+      follow_up_message: null,
+    });
+    expect(parsed.reminder_minutes_before).toBeNull();
+  });
+
+  test("refuses values outside the contract", () => {
+    for (const patch of [
+      { reminder_minutes_before: 30 },
+      { follow_up_minutes_after: 120 },
+      { max_bookings_per_day: 0 },
+      { max_bookings_per_week: 101 },
+      { duration_options: [15, 30, 45, 60, 90, 120, 180] },
+      { duration_options: [4] },
+      { weekly_hours: [{ day: 7, start_minutes: 540, end_minutes: 600 }] },
+      { weekly_hours: [{ day: 1, start_minutes: 540, end_minutes: 1441 }] },
+      { date_overrides: [{ start_date: "24/12/2026", end_date: "2026-12-26", intervals: [] }] },
+      { follow_up_message: "x".repeat(2001) },
+    ]) {
+      expect(updateBookingPageInputSchema.safeParse({ id: "bkp_1", ...patch }).success).toBe(false);
+    }
   });
 });
 
@@ -480,7 +617,42 @@ describe("mailbox rule schemas", () => {
     ).toThrow();
   });
 
-  test("enforces the API limit of four actions per rule", () => {
+  test("accepts a forward action with a forwarding ID and rejects a malformed one", () => {
+    const base = {
+      id: "mbx_123",
+      name: "Bills to the accountant",
+      conditions: [{ type: "from_is" as const, value: "billing@vendor.com" }],
+    };
+    const forward = { type: "forward" as const, forwarding_id: "fwd_0123456789abcdefghjkmnpq" };
+    expect(createMailboxRuleInputSchema.parse({ ...base, actions: [forward] }).actions).toEqual([
+      forward,
+    ]);
+    expect(() =>
+      createMailboxRuleInputSchema.parse({
+        ...base,
+        actions: [{ type: "forward", forwarding_id: "owner@example.com" }],
+      }),
+    ).toThrow();
+  });
+
+  test("accepts one of each action type in a rule", () => {
+    expect(
+      createMailboxRuleInputSchema.parse({
+        id: "mbx_123",
+        name: "Every action",
+        conditions: [{ type: "has_attachment" }],
+        actions: [
+          { type: "move", target: { kind: "system", role: "archive" } },
+          { type: "mark_read" },
+          { type: "star" },
+          { type: "send_webhook" },
+          { type: "forward", forwarding_id: "fwd_0123456789abcdefghijklmn" },
+        ],
+      }).actions,
+    ).toHaveLength(5);
+  });
+
+  test("enforces the API limit of five actions per rule", () => {
     expect(() =>
       createMailboxRuleInputSchema.parse({
         id: "mbx_123",
@@ -492,6 +664,7 @@ describe("mailbox rule schemas", () => {
           { type: "send_webhook" },
           { type: "move", target: { kind: "system", role: "archive" } },
           { type: "move", target: { kind: "system", role: "trash" } },
+          { type: "move", target: { kind: "system", role: "inbox" } },
         ],
       }),
     ).toThrow();
@@ -893,8 +1066,10 @@ describe("mailbox delivery routing schema", () => {
 });
 
 describe("update schemas use nullable instead of refine", () => {
-  test("update_domain requires explicit catch_all_mailbox_id", () => {
-    expect(() => updateDomainInputSchema.parse({ id: "dom_abc" })).toThrow();
+  test("update_domain keeps catch_all_mailbox_id unless it is sent", () => {
+    expect(
+      updateDomainInputSchema.parse({ id: "dom_abc", public_name: "Studio" }),
+    ).not.toHaveProperty("catch_all_mailbox_id");
     expect(() =>
       updateDomainInputSchema.parse({ id: "dom_abc", catch_all_mailbox_id: null }),
     ).not.toThrow();
@@ -1479,6 +1654,7 @@ describe("newsletter schemas", () => {
         add_utm_tags: false,
         opened_count: 12,
         clicked_count: 4,
+        feed_click_count: 7,
         send_limit: null,
         held_count: 0,
         subject_b: null,
@@ -1667,6 +1843,8 @@ describe("suppressionSchema", () => {
             reason,
             scope,
             expires_at: reason === "soft_bounce" ? "2026-02-01T00:00:00Z" : null,
+            paused: false,
+            paused_until: null,
             created_at: "2026-01-01T00:00:00Z",
             source: "suppression",
           }),
@@ -1683,6 +1861,8 @@ describe("suppressionSchema", () => {
         reason: "complaint",
         scope: "everything",
         expires_at: null,
+        paused: false,
+        paused_until: null,
         created_at: "2026-01-01T00:00:00Z",
         source: "suppression",
       }),
@@ -1697,6 +1877,8 @@ describe("suppressionSchema", () => {
         reason: "spam_trap",
         scope: "all",
         expires_at: null,
+        paused: false,
+        paused_until: null,
         created_at: "2026-01-01T00:00:00Z",
         source: "suppression",
       }).reason,
@@ -1711,6 +1893,8 @@ describe("suppressionSchema", () => {
         reason: "role_account",
         scope: "marketing",
         expires_at: null,
+        paused: false,
+        paused_until: null,
         created_at: "2026-01-01T00:00:00Z",
         source: "role_account_list",
       }),
@@ -1842,5 +2026,34 @@ describe("scheduledMessageSchema", () => {
       "settling",
     );
     expect(scheduledMessageSchema.parse(scheduled).status).toBeUndefined();
+  });
+});
+
+describe("updateInboxThreadAttentionInputSchema", () => {
+  const base = { id: "550e8400-e29b-41d4-a716-446655440000", thread_id: "thr_123" };
+
+  test("accepts an assignment without a version", () => {
+    expect(
+      updateInboxThreadAttentionInputSchema.safeParse({ ...base, assigned_member_id: "mem_1" })
+        .success,
+    ).toBe(true);
+    expect(
+      updateInboxThreadAttentionInputSchema.safeParse({ ...base, assigned_member_id: null })
+        .success,
+    ).toBe(true);
+  });
+
+  test("still requires a version with done, and refuses mixing it with assignment", () => {
+    expect(updateInboxThreadAttentionInputSchema.safeParse({ ...base, done: true }).success).toBe(
+      false,
+    );
+    expect(
+      updateInboxThreadAttentionInputSchema.safeParse({
+        ...base,
+        done: true,
+        expected_version: 2,
+        assigned_member_id: "mem_1",
+      }).success,
+    ).toBe(false);
   });
 });

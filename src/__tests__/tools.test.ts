@@ -105,6 +105,7 @@ describe("registerTools", () => {
     const { result } = setup();
     const expected = [
       "shipmail_status",
+      "shipmail_search_docs",
       "shipmail_get_organization",
       "shipmail_update_organization",
       "shipmail_get_organization_ai_settings",
@@ -211,6 +212,7 @@ describe("registerTools", () => {
       "shipmail_list_suppressions",
       "shipmail_add_suppression",
       "shipmail_remove_suppression",
+      "shipmail_remove_suppressions_batch",
       "shipmail_resubscribe_newsletter_opt_out",
       "shipmail_list_customers",
       "shipmail_get_customer",
@@ -284,6 +286,8 @@ describe("registerTools", () => {
       "shipmail_delete_calendar_event",
       "shipmail_respond_to_invitation",
       "shipmail_get_calendar_availability",
+      "shipmail_get_booking_settings",
+      "shipmail_update_booking_settings",
       "shipmail_list_booking_pages",
       "shipmail_get_booking_page",
       "shipmail_get_booking_page_slots",
