@@ -84,6 +84,7 @@ function inboxMessage(contentType = "application/pdf", attachmentSize = 4, name 
     category: "human",
     out_of_office_until: null,
     mentioned_contacts: null,
+    verification_code: null,
     security: {
       status: "not_flagged",
       risk_codes: [],

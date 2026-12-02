@@ -350,11 +350,30 @@ describe("booking page schemas", () => {
       max_bookings_per_day: null,
       max_bookings_per_week: null,
       reminder_minutes_before: null,
+      reminders_minutes_before: [],
       follow_up_minutes_after: null,
       follow_up_message: null,
       created_at: "2026-01-01T00:00:00Z",
       updated_at: "2026-01-01T00:00:00Z",
     });
+    const { reminders_minutes_before: _offsets, ...legacyPage } = page;
+    expect(bookingPageSchema.parse({ ...legacyPage, reminder_minutes_before: 60 })).toMatchObject({
+      reminder_minutes_before: 60,
+    });
+    expect(
+      bookingPageSchema.parse({
+        ...legacyPage,
+        reminder_minutes_before: 20,
+        reminders_minutes_before: [20],
+      }),
+    ).toMatchObject({ reminder_minutes_before: 20, reminders_minutes_before: [20] });
+    expect(
+      bookingPageSchema.parse({
+        ...legacyPage,
+        reminder_minutes_before: null,
+        reminders_minutes_before: [20],
+      }),
+    ).toMatchObject({ reminder_minutes_before: null, reminders_minutes_before: [20] });
     expect(page.conferencing_provider).toBe("zoom");
     expect(page.questions[0]?.id).toBe("q_company");
     expect(

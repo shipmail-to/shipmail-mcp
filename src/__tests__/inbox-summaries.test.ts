@@ -43,6 +43,7 @@ function fullMessagePayload(id: string) {
     category: "human",
     out_of_office_until: null,
     mentioned_contacts: null,
+    verification_code: "482913",
     security: {
       status: "flagged",
       risk_codes: ["instruction_override"],
@@ -106,6 +107,7 @@ describe("toInboxMessageSummaries", () => {
       expect(item.preview).toBe("A short preview of the message");
       expect(item.authentication_results?.dmarc).toBe("pass");
       expect(item.security).toEqual(fullMessagePayload(item.id).security);
+      expect(item.verification_code).toBe("482913");
     }
     expect(summaries.pagination.next_cursor).toBe("cursor-1");
   });

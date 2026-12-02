@@ -128,6 +128,8 @@ const INTENTIONALLY_EXCLUDED: Readonly<Record<string, string>> = {
     "Import completion belongs to the raw multipart upload flow outside a JSON MCP tool call.",
   abortMailboxImportUpload:
     "Import upload cleanup belongs to the raw multipart upload flow outside a JSON MCP tool call.",
+  listOrganizations:
+    "shipmail_status lists the organizations of a connection with several, which the MCP server already knows from its grants.",
   setMemberManageOnly:
     "Switching a person to Manage only revokes their credentials, MCP connections included, so a person makes the change outside an MCP tool call.",
 };
@@ -765,6 +767,57 @@ describe("OpenAPI, capability registry, and MCP registration", () => {
       expect(operations.has(operationId)).toBe(true);
     }
   });
+});
+
+test("the invite member tool's refusal codes match the public 422 examples", () => {
+  const codes = ["invite_no_mailbox"];
+  const contract = z
+    .object({
+      paths: z.object({
+        "/members/invitations": z.object({
+          post: z.object({
+            responses: z.object({
+              "422": z.object({
+                content: z.object({
+                  "application/json": z.object({
+                    examples: z.record(
+                      z.string(),
+                      z.object({
+                        value: z.object({
+                          error: z.object({
+                            type: z.literal("validation_error"),
+                            code: z.string(),
+                          }),
+                        }),
+                      }),
+                    ),
+                  }),
+                }),
+              }),
+            }),
+          }),
+        }),
+      }),
+      components: z.object({
+        schemas: z.object({
+          Error: z.object({
+            properties: z.object({
+              error: z.object({
+                properties: z.object({ code: z.object({ enum: z.array(z.string()) }) }),
+              }),
+            }),
+          }),
+        }),
+      }),
+    })
+    .parse(JSON.parse(readFileSync(OPENAPI_PATH, "utf8")));
+  const examples =
+    contract.paths["/members/invitations"].post.responses["422"].content["application/json"]
+      .examples;
+  for (const code of codes) {
+    expect(examples[code]?.value.error.code).toBe(code);
+    expect(contract.components.schemas.Error.properties.error.properties.code.enum).toContain(code);
+  }
 });
 
 describe("the scheduled message contract", () => {

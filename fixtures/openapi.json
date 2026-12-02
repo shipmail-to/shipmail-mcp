@@ -987,6 +987,102 @@
         ]
       }
     },
+    "/bookings": {
+      "get": {
+        "operationId": "listBookings",
+        "summary": "List bookings",
+        "description": "Mailbox and domain restrictions use the original mailbox ID. Restricted keys can only see records with a known original mailbox ID.",
+        "tags": ["Booking Pages"],
+        "x-rate-limit-tier": "read",
+        "x-scope": "calendar:read",
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "oauth2": ["calendar:read"]
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Cursor"
+          },
+          {
+            "$ref": "#/components/parameters/Limit"
+          },
+          {
+            "$ref": "#/components/parameters/ShipmailOrganization"
+          },
+          {
+            "name": "booking_page_id",
+            "in": "query",
+            "description": "Filter by booking page or one-off link ID.",
+            "schema": {
+              "type": "string",
+              "pattern": "^bkp_[0-9a-z]+$"
+            }
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "description": "Filter by status.",
+            "schema": {
+              "type": "string",
+              "enum": ["confirmed", "cancelled"]
+            }
+          },
+          {
+            "name": "from",
+            "in": "query",
+            "description": "Inclusive lower bound on starts_at.",
+            "schema": {
+              "type": "string",
+              "format": "date-time"
+            }
+          },
+          {
+            "name": "to",
+            "in": "query",
+            "description": "Exclusive upper bound on starts_at.",
+            "schema": {
+              "type": "string",
+              "format": "date-time"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Paginated list of bookings.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": ["data", "pagination"],
+                  "properties": {
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/Booking"
+                      }
+                    },
+                    "pagination": {
+                      "$ref": "#/components/schemas/Pagination"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimitError"
+          }
+        },
+        "description": "List bookings in the caller's organization and permitted original mailboxes. Results sort by starts_at and id, ascending. Bookings made before the booking index existed are not listed."
+      }
+    },
     "/booking-pages/{id}": {
       "parameters": [
         {
@@ -1770,11 +1866,11 @@
               }
             }
           },
-          "422": {
-            "$ref": "#/components/responses/ValidationError"
-          },
           "403": {
             "$ref": "#/components/responses/QuotaExceededError"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
           },
           "429": {
             "$ref": "#/components/responses/RateLimitError"
@@ -1960,14 +2056,113 @@
           "204": {
             "description": "Domain deleted."
           },
+          "404": {
+            "$ref": "#/components/responses/NotFoundError"
+          },
           "409": {
             "$ref": "#/components/responses/ConflictError"
           },
           "422": {
             "$ref": "#/components/responses/ValidationError"
           },
+          "429": {
+            "$ref": "#/components/responses/RateLimitError"
+          }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ShipmailOrganization"
+          }
+        ]
+      }
+    },
+    "/domains/{id}/logo": {
+      "put": {
+        "operationId": "uploadDomainLogo",
+        "summary": "Upload a domain logo",
+        "description": "Replace the public domain logo with a PNG or JPEG body up to 1 MiB.",
+        "tags": ["Domains"],
+        "x-rate-limit-tier": "write",
+        "x-scope": "domains:write",
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "oauth2": ["domains:write"]
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "image/png": {
+              "schema": {
+                "type": "string",
+                "format": "binary"
+              }
+            },
+            "image/jpeg": {
+              "schema": {
+                "type": "string",
+                "format": "binary"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The public URL of the uploaded logo.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DomainLogo"
+                }
+              }
+            }
+          },
           "404": {
             "$ref": "#/components/responses/NotFoundError"
+          },
+          "413": {
+            "description": "The image exceeds 1 MiB."
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimitError"
+          }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ShipmailOrganization"
+          }
+        ]
+      },
+      "delete": {
+        "operationId": "removeDomainLogo",
+        "summary": "Remove a domain logo",
+        "description": "Clear the public logo for the domain.",
+        "tags": ["Domains"],
+        "x-rate-limit-tier": "write",
+        "x-scope": "domains:write",
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "oauth2": ["domains:write"]
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Domain logo removed."
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFoundError"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
           },
           "429": {
             "$ref": "#/components/responses/RateLimitError"
@@ -2516,14 +2711,14 @@
           "204": {
             "description": "Mailbox deleted."
           },
+          "404": {
+            "$ref": "#/components/responses/NotFoundError"
+          },
           "409": {
             "$ref": "#/components/responses/ConflictError"
           },
           "422": {
             "$ref": "#/components/responses/ValidationError"
-          },
-          "404": {
-            "$ref": "#/components/responses/NotFoundError"
           },
           "429": {
             "$ref": "#/components/responses/RateLimitError"
@@ -5713,7 +5908,7 @@
       "get": {
         "operationId": "listScheduledMessages",
         "summary": "List scheduled messages",
-        "description": "List future scheduled messages. Transient undo holds are omitted unless include_held is true.",
+        "description": "List future scheduled messages. Transient undo holds are omitted unless include_held is true. Results follow the mailbox access of the person behind the credential and the credential’s mailbox limits.",
         "tags": ["Messages"],
         "x-rate-limit-tier": "read",
         "x-scope": "messages:read",
@@ -5788,7 +5983,7 @@
       "get": {
         "operationId": "getScheduledMessage",
         "summary": "Get a scheduled message",
-        "description": "Get a scheduled message body. When API-agent security hold applies to its stored draft, credentials without messages:review receive 403 instead of the body.",
+        "description": "Get a scheduled message body if the person behind the credential and the credential itself can access the mailbox. When API-agent security hold applies to its stored draft, credentials without messages:review receive 403 instead of the body.",
         "tags": ["Messages"],
         "x-rate-limit-tier": "read",
         "x-scope": "messages:read",
@@ -5830,7 +6025,7 @@
       "patch": {
         "operationId": "updateScheduledMessage",
         "summary": "Update a scheduled message",
-        "description": "Replace recipients, content, staged attachments, and delivery time before dispatch begins. Omitting both html and text moves the send in time and keeps the stored body, so a rich HTML send does not have to be resent to be rescheduled.",
+        "description": "Replace recipients, content, staged attachments, and delivery time before dispatch begins. Omitting both html and text moves the send in time and keeps the stored body, so a rich HTML send does not have to be resent to be rescheduled. The person behind the credential and the credential itself must have access to the mailbox.",
         "tags": ["Messages"],
         "x-rate-limit-tier": "send",
         "x-scope": "messages:send",
@@ -5888,7 +6083,7 @@
       "delete": {
         "operationId": "cancelScheduledMessage",
         "summary": "Cancel a scheduled message",
-        "description": "Cancel a scheduled message or undo hold while it remains unclaimed. Delivery cannot be cancelled after dispatch begins.",
+        "description": "Cancel a scheduled message or undo hold while it remains unclaimed. Delivery cannot be cancelled after dispatch begins. The person behind the credential and the credential itself must have access to the mailbox.",
         "tags": ["Messages"],
         "x-rate-limit-tier": "send",
         "x-scope": "messages:send",
@@ -6324,7 +6519,7 @@
       "get": {
         "operationId": "listMemberInvitations",
         "summary": "List invitations",
-        "description": "List pending, unexpired invitations to join the organization, newest first. An organization has at most 100 pending invitations, so the list is not paginated. Selected mailbox IDs are limited to the calling credential's effective mailbox reach and resource constraints and may be incomplete.",
+        "description": "List pending invitations and work-address claims, including expired claims until they are canceled or replaced, newest first. Selected mailbox IDs are limited to the calling credential’s effective mailbox reach.",
         "tags": ["Members"],
         "x-rate-limit-tier": "read",
         "x-scope": "members:read",
@@ -6343,7 +6538,7 @@
         ],
         "responses": {
           "200": {
-            "description": "Pending invitations.",
+            "description": "Pending invitations and work-address claims.",
             "content": {
               "application/json": {
                 "schema": {
@@ -6369,7 +6564,7 @@
       "post": {
         "operationId": "createMemberInvitation",
         "summary": "Invite a member",
-        "description": "Invite a person to the organization as an admin or member. The invitee receives the Shipmail invitation email and creates their own account; no credential is returned. The request acts for the person behind the credential: the person who approved the OAuth connection, or who created the API key. That person must be an Owner or Admin, and can only share mailboxes they read themselves. A key restricted to mailboxes or domains can only share mailboxes inside its restriction. Only a person who reads every mailbox can invite with `all`, and a restricted key never can. `members:write` is opt-in: it is never part of a scope preset, a template or the Full access profile. The address must be outside the organization's own domains, such as the person's personal email, so they can always sign in; an address on one of them, or on a subdomain, answers 422. Set `manage_only` to invite an Admin who sets up the organization without reading mail and without a seat.",
+        "description": "Invite a person to the organization as an admin or member. The invitee receives the Shipmail invitation email and creates their own account; no credential is returned. The request acts for the person behind the credential: the person who approved the OAuth connection, or who created the API key. That person must be an Owner or Admin, and can only share mailboxes they read themselves. A key restricted to mailboxes or domains can only share mailboxes inside its restriction. Only a person who reads every mailbox can invite with `all`, and a restricted key never can. `members:write` is opt-in: it is never part of a scope preset, a template or the Full access profile. The address may be a work address on one of the organization's domains, verified or not, or the person's personal email. A recipient invited by work address signs in outside the organization’s domains and submits a claim. The inviter or an authorized Owner or Admin approves the claimant’s sign-in address before membership. On a domain whose mail Shipmail receives, an address with no mailbox or alias answers 422 with code `invite_no_mailbox`. Set `manage_only` to invite an Admin who sets up the organization without reading mail and without a seat.",
         "tags": ["Members"],
         "x-rate-limit-tier": "write",
         "x-scope": "members:write",
@@ -6416,11 +6611,29 @@
           },
           "409": {
             "$ref": "#/components/responses/ConflictError",
-            "description": "The address already belongs to a member, already has a pending invitation, or belongs to a mailbox or alias."
+            "description": "The address already belongs to a member, already has a pending invitation, or belongs to a mailbox or alias of another organization."
           },
           "422": {
-            "$ref": "#/components/responses/ValidationError",
-            "description": "The body is invalid, or the address is on one of the organization's own domains."
+            "description": "Invalid body, or a work-address refusal with code invite_no_mailbox.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "examples": {
+                  "invite_no_mailbox": {
+                    "value": {
+                      "error": {
+                        "type": "validation_error",
+                        "code": "invite_no_mailbox",
+                        "request_id": "req_123",
+                        "message": "jane@acme.com has no mailbox yet. Create the mailbox first, or invite another address."
+                      }
+                    }
+                  }
+                }
+              }
+            }
           },
           "429": {
             "$ref": "#/components/responses/RateLimitError"
@@ -6437,7 +6650,7 @@
       "delete": {
         "operationId": "cancelMemberInvitation",
         "summary": "Cancel an invitation",
-        "description": "Cancel a pending invitation so its link stops working. `members:write` is opt-in: it is never part of a scope preset, a template or the Full access profile.",
+        "description": "Cancel an unclaimed invitation or remove an expired claim from the list. `members:write` is opt-in: it is never part of a scope preset, a template or the Full access profile.",
         "tags": ["Members"],
         "x-rate-limit-tier": "write",
         "x-scope": "members:write",
@@ -6464,6 +6677,102 @@
           "404": {
             "$ref": "#/components/responses/NotFoundError",
             "description": "No pending invitation has this ID."
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimitError"
+          }
+        }
+      }
+    },
+    "/members/invitations/{id}/approve": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/ResourceId"
+        }
+      ],
+      "post": {
+        "operationId": "approveMemberInvitation",
+        "summary": "Approve an invitation claim",
+        "description": "Approve a work-address claim and grant membership. Approve only if the claimant’s sign-in address belongs to the intended colleague. The inviter, Owner, or an Admin who could issue the invitation can decide. The credential must cover every mailbox the invitation grants.",
+        "tags": ["Members"],
+        "x-rate-limit-tier": "write",
+        "x-scope": "members:write",
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "oauth2": ["members:write"]
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ShipmailOrganization"
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Claim approved."
+          },
+          "403": {
+            "$ref": "#/components/responses/AuthorizationError"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFoundError",
+            "description": "No open claim has this invitation ID."
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimitError"
+          },
+          "409": {
+            "$ref": "#/components/responses/ConflictError",
+            "description": "The claimant is no longer eligible to join."
+          }
+        }
+      }
+    },
+    "/members/invitations/{id}/reject": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/ResourceId"
+        }
+      ],
+      "post": {
+        "operationId": "rejectMemberInvitation",
+        "summary": "Reject an invitation claim",
+        "description": "Reject a work-address claim and cancel its invitation. Send a new invitation if needed. The inviter, Owner, or an Admin who could issue the invitation can decide. The credential must cover every mailbox the invitation grants.",
+        "tags": ["Members"],
+        "x-rate-limit-tier": "write",
+        "x-scope": "members:write",
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "oauth2": ["members:write"]
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ShipmailOrganization"
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Claim rejected."
+          },
+          "403": {
+            "$ref": "#/components/responses/AuthorizationError"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFoundError",
+            "description": "No open claim has this invitation ID."
           },
           "422": {
             "$ref": "#/components/responses/ValidationError"
@@ -11160,6 +11469,192 @@
         ]
       }
     },
+    "/audiences/{id}/design": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/ResourceId"
+        }
+      ],
+      "get": {
+        "operationId": "getAudienceDesign",
+        "summary": "Get an audience design",
+        "description": "Returns the draft and the published design, or the starting design if no draft exists.",
+        "tags": ["Audiences"],
+        "x-rate-limit-tier": "read",
+        "x-scope": "audiences:read",
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "oauth2": ["audiences:read"]
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ShipmailOrganization"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Draft and published design state.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NewsletterDesignState"
+                }
+              }
+            }
+          },
+          "403": {
+            "$ref": "#/components/responses/AuthorizationError"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFoundError"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimitError"
+          }
+        }
+      },
+      "put": {
+        "operationId": "updateAudienceDesign",
+        "summary": "Replace an audience design draft",
+        "description": "Replaces the complete draft and checks light and dark color contrast.",
+        "tags": ["Audiences"],
+        "x-rate-limit-tier": "write",
+        "x-scope": "audiences:write",
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "oauth2": ["audiences:write"]
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ShipmailOrganization"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewsletterDesign"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Draft and published design state.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NewsletterDesignState"
+                }
+              }
+            }
+          },
+          "403": {
+            "$ref": "#/components/responses/AuthorizationError"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFoundError"
+          },
+          "422": {
+            "description": "Invalid design or insufficient color contrast. Contrast details use code contrast and include mode, foreground, background, ratio and minimum in params.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimitError"
+          }
+        }
+      }
+    },
+    "/audiences/{id}/design/publish": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/ResourceId"
+        }
+      ],
+      "post": {
+        "operationId": "publishAudienceDesign",
+        "summary": "Publish an audience design",
+        "description": "Publishes the saved draft if it matches the design the user approved. Publishing restyles styled draft issues and updates the website design. Sent and scheduled issues keep their designs. Returns 404 if there is no saved draft and 409 if the saved draft has changed.",
+        "tags": ["Audiences"],
+        "x-rate-limit-tier": "write",
+        "x-scope": "audiences:write",
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "oauth2": ["audiences:write"]
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ShipmailOrganization"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "expected_draft": {
+                    "description": "The complete design object the user approved after previewing it.",
+                    "$ref": "#/components/schemas/NewsletterDesign"
+                  }
+                },
+                "required": ["expected_draft"]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Draft and published design state.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NewsletterDesignState"
+                }
+              }
+            }
+          },
+          "403": {
+            "$ref": "#/components/responses/AuthorizationError"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFoundError"
+          },
+          "409": {
+            "$ref": "#/components/responses/ConflictError"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimitError"
+          }
+        }
+      }
+    },
     "/audiences/{id}/feed": {
       "parameters": [
         {
@@ -13579,7 +14074,7 @@
       "post": {
         "operationId": "previewNewsletter",
         "summary": "Preview newsletter draft",
-        "description": "Renders the email exactly as one reader receives it, with the same renderer as the send: `html` and `text` include the footer with the business name, postal address and unsubscribe link, `subject` has its merge tags filled in, and `headers` lists the headers the send adds. Links in a preview are never tracked. The body is optional and defaults to a sample reader. Previewing as a subscriber also needs the `audiences:read` scope, and answers 404 when the subscriber is not among the readers a send would reach: subscribed, inside the newsletter's segment, not unsubscribed and not suppressed.",
+        "description": "Renders the email exactly as one reader receives it, with the same renderer as the send: `html` and `text` include the footer with the business name, postal address and unsubscribe link, `subject` has its merge tags filled in, and `headers` lists the headers the send adds. Links in a preview are never tracked. The body is optional and defaults to a sample reader. Previewing as a subscriber also needs the `audiences:read` scope, and answers 404 when the subscriber is not among the readers a send would reach: subscribed, inside the newsletter's segment, not unsubscribed and not suppressed. Pass an optional design object to render the email with it without saving it. The archive HTML still shows the stored issue.",
         "tags": ["Newsletters"],
         "x-rate-limit-tier": "read",
         "x-scope": "newsletters:read",
@@ -13932,6 +14427,42 @@
             "$ref": "#/components/responses/RateLimitError"
           }
         }
+      }
+    },
+    "/organizations": {
+      "get": {
+        "operationId": "listOrganizations",
+        "summary": "List organizations",
+        "description": "Return the organizations the credential reaches, each with the role of the person it acts for. An OAuth connection lists every organization approved on the consent screen, and this is the only operation it may call without X-Shipmail-Organization when there are several; send one of the returned ids in that header on every other request. An API key returns its own organization. Needs no scope.",
+        "tags": ["Status"],
+        "x-rate-limit-tier": "read",
+        "x-scope": "authenticated",
+        "responses": {
+          "200": {
+            "description": "Organizations returned.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OrganizationList"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/AuthenticationError"
+          },
+          "403": {
+            "$ref": "#/components/responses/AuthorizationError"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimitError"
+          }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ShipmailOrganization"
+          }
+        ]
       }
     },
     "/organization/access": {
@@ -15496,12 +16027,6 @@
           "404": {
             "$ref": "#/components/responses/NotFoundError"
           },
-          "422": {
-            "$ref": "#/components/responses/ValidationError"
-          },
-          "429": {
-            "$ref": "#/components/responses/RateLimitError"
-          },
           "409": {
             "description": "The sequence moved to a flow the welcome API cannot represent. details contains field flow_id with the flow ID in message.",
             "content": {
@@ -15528,6 +16053,12 @@
                 }
               }
             }
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimitError"
           }
         },
         "parameters": [
@@ -15583,12 +16114,6 @@
           "404": {
             "$ref": "#/components/responses/NotFoundError"
           },
-          "422": {
-            "$ref": "#/components/responses/ValidationError"
-          },
-          "429": {
-            "$ref": "#/components/responses/RateLimitError"
-          },
           "409": {
             "description": "After conversion, an audience without a sequence must use newsletter flows (welcome_sequences_replaced), or the idempotency key conflicts.",
             "content": {
@@ -15598,6 +16123,12 @@
                 }
               }
             }
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimitError"
           }
         }
       }
@@ -15655,12 +16186,6 @@
           "404": {
             "$ref": "#/components/responses/NotFoundError"
           },
-          "422": {
-            "$ref": "#/components/responses/ValidationError"
-          },
-          "429": {
-            "$ref": "#/components/responses/RateLimitError"
-          },
           "409": {
             "description": "The sequence moved (welcome_sequence_moved). details contains field flow_id with the flow ID in message. Creating a step after conversion for an audience without a sequence returns welcome_sequences_replaced. Other write conflicts can also return 409.",
             "content": {
@@ -15670,6 +16195,12 @@
                 }
               }
             }
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimitError"
           }
         },
         "deprecated": true
@@ -15737,12 +16268,6 @@
           "404": {
             "$ref": "#/components/responses/NotFoundError"
           },
-          "422": {
-            "$ref": "#/components/responses/ValidationError"
-          },
-          "429": {
-            "$ref": "#/components/responses/RateLimitError"
-          },
           "409": {
             "description": "The sequence moved (welcome_sequence_moved). details contains field flow_id with the flow ID in message. Other write conflicts can also return 409.",
             "content": {
@@ -15752,6 +16277,12 @@
                 }
               }
             }
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimitError"
           }
         },
         "deprecated": true
@@ -15793,12 +16324,6 @@
           "404": {
             "$ref": "#/components/responses/NotFoundError"
           },
-          "422": {
-            "$ref": "#/components/responses/ValidationError"
-          },
-          "429": {
-            "$ref": "#/components/responses/RateLimitError"
-          },
           "409": {
             "description": "The sequence moved (welcome_sequence_moved). details contains field flow_id with the flow ID in message. Other write conflicts can also return 409.",
             "content": {
@@ -15808,6 +16333,12 @@
                 }
               }
             }
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimitError"
           }
         },
         "deprecated": true
@@ -16260,6 +16791,12 @@
           "400": {
             "$ref": "#/components/responses/ValidationError"
           },
+          "401": {
+            "$ref": "#/components/responses/AuthenticationError"
+          },
+          "403": {
+            "$ref": "#/components/responses/AuthorizationError"
+          },
           "409": {
             "description": "An address, domain or external id belongs to another customer. `details[0].code` is `identifier_conflict` or `external_id_conflict`, and `details[0].params.customer_id` names the owner.",
             "content": {
@@ -16269,12 +16806,6 @@
                 }
               }
             }
-          },
-          "401": {
-            "$ref": "#/components/responses/AuthenticationError"
-          },
-          "403": {
-            "$ref": "#/components/responses/AuthorizationError"
           },
           "429": {
             "$ref": "#/components/responses/RateLimitError"
@@ -16317,14 +16848,14 @@
               }
             }
           },
-          "404": {
-            "$ref": "#/components/responses/NotFoundError"
-          },
           "401": {
             "$ref": "#/components/responses/AuthenticationError"
           },
           "403": {
             "$ref": "#/components/responses/AuthorizationError"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFoundError"
           },
           "429": {
             "$ref": "#/components/responses/RateLimitError"
@@ -16378,6 +16909,12 @@
           "400": {
             "$ref": "#/components/responses/ValidationError"
           },
+          "401": {
+            "$ref": "#/components/responses/AuthenticationError"
+          },
+          "403": {
+            "$ref": "#/components/responses/AuthorizationError"
+          },
           "404": {
             "$ref": "#/components/responses/NotFoundError"
           },
@@ -16390,12 +16927,6 @@
                 }
               }
             }
-          },
-          "401": {
-            "$ref": "#/components/responses/AuthenticationError"
-          },
-          "403": {
-            "$ref": "#/components/responses/AuthorizationError"
           },
           "429": {
             "$ref": "#/components/responses/RateLimitError"
@@ -16429,14 +16960,14 @@
           "204": {
             "description": "Customer deleted."
           },
-          "404": {
-            "$ref": "#/components/responses/NotFoundError"
-          },
           "401": {
             "$ref": "#/components/responses/AuthenticationError"
           },
           "403": {
             "$ref": "#/components/responses/AuthorizationError"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFoundError"
           },
           "429": {
             "$ref": "#/components/responses/RateLimitError"
@@ -16517,6 +17048,12 @@
           "400": {
             "$ref": "#/components/responses/ValidationError"
           },
+          "401": {
+            "$ref": "#/components/responses/AuthenticationError"
+          },
+          "403": {
+            "$ref": "#/components/responses/AuthorizationError"
+          },
           "409": {
             "description": "An address, domain or external id belongs to another customer. `details[0].code` is `identifier_conflict` or `external_id_conflict`, and `details[0].params.customer_id` names the owner.",
             "content": {
@@ -16526,12 +17063,6 @@
                 }
               }
             }
-          },
-          "401": {
-            "$ref": "#/components/responses/AuthenticationError"
-          },
-          "403": {
-            "$ref": "#/components/responses/AuthorizationError"
           },
           "429": {
             "$ref": "#/components/responses/RateLimitError"
@@ -18123,6 +18654,7 @@
           "max_bookings_per_day",
           "max_bookings_per_week",
           "reminder_minutes_before",
+          "reminders_minutes_before",
           "follow_up_minutes_after",
           "follow_up_message",
           "created_at",
@@ -18250,7 +18782,7 @@
           "reminder_minutes_before": {
             "type": ["integer", "null"],
             "enum": [15, 60, 120, 1440, 2880, null],
-            "description": "Email the person who booked this many minutes before the start. null turns the reminder off."
+            "description": "Returns the largest preset at or below the first offset, with a minimum of 15 minutes. Null when reminders are off."
           },
           "follow_up_minutes_after": {
             "type": ["integer", "null"],
@@ -18268,6 +18800,18 @@
           "updated_at": {
             "type": "string",
             "format": "date-time"
+          },
+          "reminders_minutes_before": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "minimum": 5,
+              "maximum": 10080
+            },
+            "minItems": 0,
+            "maxItems": 3,
+            "uniqueItems": true,
+            "description": "All reminder offsets in configured order."
           }
         }
       },
@@ -18643,10 +19187,23 @@
             "default": null
           },
           "reminder_minutes_before": {
-            "type": ["integer", "null"],
-            "enum": [15, 60, 120, 1440, 2880, null],
-            "description": "Email the person who booked this many minutes before the start. null turns the reminder off.",
-            "default": null
+            "oneOf": [
+              {
+                "type": "array",
+                "items": {
+                  "type": "integer",
+                  "minimum": 5,
+                  "maximum": 10080
+                },
+                "minItems": 0,
+                "maxItems": 3,
+                "uniqueItems": true
+              },
+              {
+                "enum": [15, 60, 120, 1440, 2880, null]
+              }
+            ],
+            "description": "Up to three distinct offsets in minutes before the booking starts. An empty array or null turns reminders off. Legacy single preset integers remain supported."
           },
           "follow_up_minutes_after": {
             "type": ["integer", "null"],
@@ -18871,9 +19428,23 @@
             "description": "Most bookings in one week (Monday to Sunday), counted in the page's timezone. null means no cap."
           },
           "reminder_minutes_before": {
-            "type": ["integer", "null"],
-            "enum": [15, 60, 120, 1440, 2880, null],
-            "description": "Email the person who booked this many minutes before the start. null turns the reminder off."
+            "oneOf": [
+              {
+                "type": "array",
+                "items": {
+                  "type": "integer",
+                  "minimum": 5,
+                  "maximum": 10080
+                },
+                "minItems": 0,
+                "maxItems": 3,
+                "uniqueItems": true
+              },
+              {
+                "enum": [15, 60, 120, 1440, 2880, null]
+              }
+            ],
+            "description": "Up to three distinct offsets in minutes before the booking starts. An empty array or null turns reminders off. Legacy single preset integers remain supported."
           },
           "follow_up_minutes_after": {
             "type": ["integer", "null"],
@@ -21596,7 +22167,12 @@
           "newsletter_role": "editor",
           "manage_only": false,
           "created_at": "2026-10-27T09:00:00Z",
-          "expires_at": "2026-10-29T09:00:00Z"
+          "expires_at": "2026-11-03T10:00:00Z",
+          "status": "awaiting_approval",
+          "claim": {
+            "email": "sam@example.net",
+            "claimed_at": "2026-10-27T10:00:00Z"
+          }
         },
         "required": [
           "object",
@@ -21607,7 +22183,9 @@
           "newsletter_role",
           "manage_only",
           "created_at",
-          "expires_at"
+          "expires_at",
+          "status",
+          "claim"
         ],
         "properties": {
           "object": {
@@ -21689,6 +22267,25 @@
             "type": ["string", "null"],
             "format": "date-time",
             "description": "When the invitation link stops working."
+          },
+          "status": {
+            "type": "string",
+            "enum": ["pending", "awaiting_approval", "expired"]
+          },
+          "claim": {
+            "type": ["object", "null"],
+            "required": ["email", "claimed_at"],
+            "properties": {
+              "email": {
+                "type": "string",
+                "format": "email",
+                "description": "The verified sign-in address shown for approval."
+              },
+              "claimed_at": {
+                "type": "string",
+                "format": "date-time"
+              }
+            }
           }
         }
       },
@@ -21947,6 +22544,8 @@
           "calendar.event_cancelled",
           "calendar.rsvp_updated",
           "booking.created",
+          "booking.cancelled",
+          "booking.rescheduled",
           "subscriber.added",
           "newsletter.sent",
           "newsletter_flow.run_finished",
@@ -21989,6 +22588,8 @@
           "calendar.event_cancelled",
           "calendar.rsvp_updated",
           "booking.created",
+          "booking.cancelled",
+          "booking.rescheduled",
           "subscriber.added",
           "newsletter.sent",
           "newsletter_flow.run_finished",
@@ -22029,7 +22630,60 @@
             "type": "object",
             "additionalProperties": true
           }
-        }
+        },
+        "allOf": [
+          {
+            "if": {
+              "properties": {
+                "event_type": {
+                  "const": "booking.created"
+                }
+              },
+              "required": ["event_type"]
+            },
+            "then": {
+              "properties": {
+                "data": {
+                  "$ref": "#/components/schemas/BookingCreatedWebhookData"
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "event_type": {
+                  "const": "booking.cancelled"
+                }
+              },
+              "required": ["event_type"]
+            },
+            "then": {
+              "properties": {
+                "data": {
+                  "$ref": "#/components/schemas/BookingCancelledWebhookData"
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "event_type": {
+                  "const": "booking.rescheduled"
+                }
+              },
+              "required": ["event_type"]
+            },
+            "then": {
+              "properties": {
+                "data": {
+                  "$ref": "#/components/schemas/BookingRescheduledWebhookData"
+                }
+              }
+            }
+          }
+        ]
       },
       "EventQueue": {
         "type": "object",
@@ -23497,9 +24151,10 @@
                   "conversion_in_progress",
                   "flow_not_linear",
                   "welcome_sequence_moved",
-                  "welcome_sequences_replaced"
+                  "welcome_sequences_replaced",
+                  "invite_no_mailbox"
                 ],
-                "description": "Present on a refusal a client can act on. `external_send_requires_review` (403, type `authorization_error`): the API key holds email to outside addresses for review, and this request would reach someone outside the organization's domains in a way that cannot wait as a draft. Save it as a draft instead, and a person sends it from Shipmail. On a 409, draft_changed means the draft or its email timestamps changed, conversion_in_progress means to wait for legacy readers to move or publish without moving runs, flow_not_linear means the welcome API cannot represent the converted flow, welcome_sequence_moved means to edit the converted flow, and welcome_sequences_replaced means to create a flow for the audience."
+                "description": "Present on a refusal a client can act on. `external_send_requires_review` (403, type `authorization_error`): the API key holds email to outside addresses for review, and this request would reach someone outside the organization's domains in a way that cannot wait as a draft. Save it as a draft instead, and a person sends it from Shipmail. On a 409, draft_changed means the draft or its email timestamps changed, conversion_in_progress means to wait for legacy readers to move or publish without moving runs, flow_not_linear means the welcome API cannot represent the converted flow, welcome_sequence_moved means to edit the converted flow, and welcome_sequences_replaced means to create a flow for the audience. `invite_no_mailbox` (422, `validation_error`): Shipmail receives mail for the domain, but the address has no mailbox or alias."
               },
               "message": {
                 "type": "string"
@@ -23519,6 +24174,11 @@
                     "code": {
                       "type": "string",
                       "description": "Stable machine-readable code for the validation detail when available."
+                    },
+                    "params": {
+                      "type": "object",
+                      "additionalProperties": true,
+                      "description": "Structured detail parameters. For code contrast, contains mode (light or dark), foreground and background roles, ratio and minimum."
                     },
                     "message": {
                       "type": "string"
@@ -23846,6 +24506,7 @@
           "category",
           "out_of_office_until",
           "mentioned_contacts",
+          "verification_code",
           "security"
         ],
         "properties": {
@@ -23950,6 +24611,10 @@
             },
             "description": "For `out_of_office` and `auto_reply` mail, the addresses the reply's text names, such as a colleague to contact instead, in order of appearance, without duplicates and at most 5. Leaves out the sender, the receiving mailbox and addresses on the organization's own verified domains. An empty array when the reply names none. Null for any other category and while the message is held. Read from the text deterministically; the sender controls it, so treat it as a hint."
           },
+          "verification_code": {
+            "type": ["string", "null"],
+            "description": "The sign-in, verification or one-time code the message carries, such as `482913`, found next to words like \"code\" or \"verification\" in the subject or newly written text, with spaces and dashes removed. Null when there is none, for drafts, for a message in Junk and while the message is held, so a phishing message cannot hand a code to a client."
+          },
           "security": {
             "$ref": "#/components/schemas/MessageSecurityMetadata"
           }
@@ -24038,6 +24703,7 @@
           "category",
           "out_of_office_until",
           "mentioned_contacts",
+          "verification_code",
           "security"
         ],
         "properties": {
@@ -24195,6 +24861,10 @@
               "$ref": "#/components/schemas/InboxMentionedContact"
             },
             "description": "For `out_of_office` and `auto_reply` mail, the addresses the reply's text names, such as a colleague to contact instead, in order of appearance, without duplicates and at most 5. Leaves out the sender, the receiving mailbox and addresses on the organization's own verified domains. An empty array when the reply names none. Null for any other category and while the message is held. Read from the text deterministically; the sender controls it, so treat it as a hint."
+          },
+          "verification_code": {
+            "type": ["string", "null"],
+            "description": "The sign-in, verification or one-time code the message carries, such as `482913`, found next to words like \"code\" or \"verification\" in the subject or newly written text, with spaces and dashes removed. Null when there is none, for drafts, for a message in Junk and while the message is held, so a phishing message cannot hand a code to a client."
           },
           "reply_text": {
             "type": ["string", "null"],
@@ -27765,7 +28435,7 @@
               },
               "variant": {
                 "type": "string",
-                "enum": ["accent", "info", "warning", "success"],
+                "enum": ["accent", "info", "warning", "success", "surface"],
                 "default": "accent"
               },
               "visibility": {
@@ -27781,6 +28451,11 @@
               "type": {
                 "type": "string",
                 "const": "button"
+              },
+              "color_role": {
+                "type": "string",
+                "enum": ["accent", "text"],
+                "description": "Overrides the audience design's button color role."
               },
               "label": {
                 "type": "string",
@@ -28435,9 +29110,383 @@
           }
         }
       },
+      "NewsletterDesign": {
+        "type": "object",
+        "properties": {
+          "brand": {
+            "type": "object",
+            "properties": {
+              "logoUrl": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "maxLength": 2048
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "HTTPS logo URL or null."
+              },
+              "logoWidth": {
+                "type": "integer",
+                "minimum": 16,
+                "maximum": 320
+              },
+              "name": {
+                "type": "string",
+                "maxLength": 200
+              }
+            },
+            "required": ["logoUrl", "logoWidth", "name"]
+          },
+          "colors": {
+            "type": "object",
+            "properties": {
+              "accent": {
+                "type": "object",
+                "properties": {
+                  "light": {
+                    "type": "string",
+                    "pattern": "^#[0-9a-fA-F]{6}$"
+                  },
+                  "dark": {
+                    "default": null,
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "pattern": "^#[0-9a-fA-F]{6}$"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  }
+                },
+                "required": ["light"]
+              },
+              "text": {
+                "type": "object",
+                "properties": {
+                  "light": {
+                    "type": "string",
+                    "pattern": "^#[0-9a-fA-F]{6}$"
+                  },
+                  "dark": {
+                    "default": null,
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "pattern": "^#[0-9a-fA-F]{6}$"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  }
+                },
+                "required": ["light"]
+              },
+              "muted": {
+                "type": "object",
+                "properties": {
+                  "light": {
+                    "type": "string",
+                    "pattern": "^#[0-9a-fA-F]{6}$"
+                  },
+                  "dark": {
+                    "default": null,
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "pattern": "^#[0-9a-fA-F]{6}$"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  }
+                },
+                "required": ["light"]
+              },
+              "background": {
+                "type": "object",
+                "properties": {
+                  "light": {
+                    "type": "string",
+                    "pattern": "^#[0-9a-fA-F]{6}$"
+                  },
+                  "dark": {
+                    "default": null,
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "pattern": "^#[0-9a-fA-F]{6}$"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  }
+                },
+                "required": ["light"]
+              },
+              "surface": {
+                "type": "object",
+                "properties": {
+                  "light": {
+                    "type": "string",
+                    "pattern": "^#[0-9a-fA-F]{6}$"
+                  },
+                  "dark": {
+                    "default": null,
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "pattern": "^#[0-9a-fA-F]{6}$"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  }
+                },
+                "required": ["light"]
+              },
+              "border": {
+                "type": "object",
+                "properties": {
+                  "light": {
+                    "type": "string",
+                    "pattern": "^#[0-9a-fA-F]{6}$"
+                  },
+                  "dark": {
+                    "default": null,
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "pattern": "^#[0-9a-fA-F]{6}$"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  }
+                },
+                "required": ["light"]
+              }
+            },
+            "required": ["accent", "text", "muted", "background", "surface", "border"]
+          },
+          "type": {
+            "type": "object",
+            "properties": {
+              "headingFont": {
+                "type": "string",
+                "enum": [
+                  "system",
+                  "host-grotesk",
+                  "inter",
+                  "geist",
+                  "instrument-sans",
+                  "source-serif",
+                  "newsreader",
+                  "lora",
+                  "fraunces",
+                  "jetbrains-mono"
+                ]
+              },
+              "bodyFont": {
+                "type": "string",
+                "enum": [
+                  "system",
+                  "host-grotesk",
+                  "inter",
+                  "geist",
+                  "instrument-sans",
+                  "source-serif",
+                  "newsreader",
+                  "lora",
+                  "fraunces",
+                  "jetbrains-mono"
+                ]
+              },
+              "baseSize": {
+                "type": "number",
+                "enum": [15, 16, 17]
+              },
+              "headingScale": {
+                "type": "string",
+                "enum": ["small", "medium", "large"]
+              },
+              "headingWeight": {
+                "type": "number",
+                "enum": [400, 600, 700]
+              },
+              "headingCase": {
+                "type": "string",
+                "enum": ["as-written", "uppercase"]
+              },
+              "headingColor": {
+                "type": "string",
+                "enum": ["text", "muted", "accent"]
+              }
+            },
+            "required": [
+              "headingFont",
+              "bodyFont",
+              "baseSize",
+              "headingScale",
+              "headingWeight",
+              "headingCase",
+              "headingColor"
+            ]
+          },
+          "shape": {
+            "type": "object",
+            "properties": {
+              "corners": {
+                "type": "string",
+                "enum": ["round", "soft", "square"]
+              },
+              "borderWeight": {
+                "type": "string",
+                "enum": ["hairline", "heavy"]
+              },
+              "contentWidth": {
+                "type": "number",
+                "enum": [600, 640]
+              },
+              "contentCard": {
+                "type": "boolean"
+              },
+              "spacingDensity": {
+                "type": "string",
+                "enum": ["compact", "comfortable", "spacious"]
+              }
+            },
+            "required": ["corners", "borderWeight", "contentWidth", "contentCard", "spacingDensity"]
+          },
+          "components": {
+            "type": "object",
+            "properties": {
+              "buttonStyle": {
+                "type": "string",
+                "enum": ["filled", "outline", "pill"]
+              },
+              "buttonColor": {
+                "type": "string",
+                "enum": ["accent", "text"]
+              },
+              "dividerStyle": {
+                "type": "string",
+                "enum": ["solid", "dashed", "dotted"]
+              },
+              "imageCorners": {
+                "type": "string",
+                "enum": ["round", "soft", "square"]
+              },
+              "linkUnderline": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "buttonStyle",
+              "buttonColor",
+              "dividerStyle",
+              "imageCorners",
+              "linkUnderline"
+            ]
+          },
+          "header": {
+            "type": "object",
+            "properties": {
+              "style": {
+                "type": "string",
+                "enum": ["none", "logo", "logo-and-name", "name-only"]
+              },
+              "align": {
+                "type": "string",
+                "enum": ["left", "center", "right"]
+              },
+              "background": {
+                "type": "string",
+                "enum": ["none", "accent"]
+              },
+              "showIssueDate": {
+                "type": "boolean"
+              }
+            },
+            "required": ["style", "align", "background", "showIssueDate"]
+          },
+          "footer": {
+            "type": "object",
+            "properties": {
+              "align": {
+                "type": "string",
+                "enum": ["left", "center", "right"]
+              },
+              "socialLinks": {
+                "type": "boolean"
+              },
+              "textColor": {
+                "type": "string",
+                "enum": ["text", "muted", "accent"]
+              }
+            },
+            "required": ["align", "socialLinks", "textColor"]
+          },
+          "darkMode": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "brand",
+          "colors",
+          "type",
+          "shape",
+          "components",
+          "header",
+          "footer",
+          "darkMode"
+        ]
+      },
+      "NewsletterDesignState": {
+        "type": "object",
+        "required": ["object", "audience_id", "draft", "published_version_id", "published"],
+        "properties": {
+          "object": {
+            "type": "string",
+            "const": "newsletter_design"
+          },
+          "audience_id": {
+            "type": "string"
+          },
+          "draft": {
+            "$ref": "#/components/schemas/NewsletterDesign"
+          },
+          "published_version_id": {
+            "type": ["string", "null"]
+          },
+          "published": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/NewsletterDesign"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
       "NewsletterPreviewRequest": {
         "type": "object",
         "properties": {
+          "design": {
+            "$ref": "#/components/schemas/NewsletterDesign",
+            "description": "Optional design for the rendered email preview. It is not saved. Plain issues ignore it."
+          },
           "preview_as": {
             "description": "Whom to render the email for. Defaults to `{ \"type\": \"sample\" }`, a sample reader.",
             "oneOf": [
@@ -29141,6 +30190,40 @@
           "models_enabled": {
             "type": "boolean",
             "description": "Turn AI features on or off for the organization."
+          }
+        }
+      },
+      "ReachableOrganization": {
+        "type": "object",
+        "required": ["id", "name", "role"],
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "Send it as X-Shipmail-Organization on an OAuth connection with several organizations."
+          },
+          "name": {
+            "type": "string"
+          },
+          "role": {
+            "type": ["string", "null"],
+            "enum": ["owner", "super_admin", "admin", "member", null],
+            "description": "Role of the person the credential acts for: the person who approved the OAuth connection or who created the API key. Null when that person is not a member."
+          }
+        }
+      },
+      "OrganizationList": {
+        "type": "object",
+        "required": ["object", "data"],
+        "properties": {
+          "object": {
+            "type": "string",
+            "const": "list"
+          },
+          "data": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ReachableOrganization"
+            }
           }
         }
       },
@@ -31851,6 +32934,317 @@
             "description": "Additional sites that may embed booking pages. Use hostnames or origins. An empty array clears the list."
           }
         }
+      },
+      "BookingAnswer": {
+        "type": "object",
+        "required": ["question_id", "label", "value"],
+        "properties": {
+          "question_id": {
+            "type": "string"
+          },
+          "label": {
+            "type": "string"
+          },
+          "value": {
+            "type": "string"
+          }
+        },
+        "description": "Snapshot of a guest answer. Phone answers use the same value field."
+      },
+      "Booking": {
+        "type": "object",
+        "required": [
+          "id",
+          "booking_page_id",
+          "mailbox_address",
+          "status",
+          "starts_at",
+          "ends_at",
+          "booker",
+          "booker_time_zone",
+          "answers",
+          "created_at",
+          "updated_at"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "Stable booking ID."
+          },
+          "booking_page_id": {
+            "type": "string",
+            "description": "ID of the booking page or one-off link."
+          },
+          "mailbox_address": {
+            "type": "string",
+            "format": "email"
+          },
+          "status": {
+            "type": "string",
+            "enum": ["confirmed", "cancelled"]
+          },
+          "starts_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "ends_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "booker": {
+            "type": "object",
+            "required": ["name", "address"],
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "address": {
+                "type": "string",
+                "format": "email"
+              }
+            }
+          },
+          "booker_time_zone": {
+            "type": ["string", "null"]
+          },
+          "answers": {
+            "type": ["array", "null"],
+            "items": {
+              "$ref": "#/components/schemas/BookingAnswer"
+            },
+            "description": "Null when the historical snapshot is unavailable. An empty array means the guest answered no questions."
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "DomainLogo": {
+        "type": "object",
+        "required": ["url"],
+        "properties": {
+          "url": {
+            "type": "string",
+            "format": "uri"
+          }
+        }
+      },
+      "BookingCreatedWebhookData": {
+        "type": "object",
+        "properties": {
+          "mailbox_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 255
+          },
+          "mailbox_address": {
+            "type": "string",
+            "maxLength": 254,
+            "format": "email",
+            "pattern": "^(?:[A-Za-z0-9_'+\\-]+\\.)*[A-Za-z0-9_'+\\-]*[A-Za-z0-9_+-]@(?:[A-Za-z0-9][A-Za-z0-9\\-]*\\.)+[A-Za-z]{2,}$"
+          },
+          "booking_page_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 255
+          },
+          "booking_page_name": {
+            "type": "string",
+            "maxLength": 200
+          },
+          "booking_page_kind": {
+            "default": "page",
+            "type": "string",
+            "enum": ["page", "one_off"]
+          },
+          "event_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 255
+          },
+          "starts_at": {
+            "type": "string",
+            "format": "date-time",
+            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+          },
+          "ends_at": {
+            "type": "string",
+            "format": "date-time",
+            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+          },
+          "duration_minutes": {
+            "type": "integer",
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991
+          },
+          "time_zone": {
+            "type": "string",
+            "maxLength": 100
+          },
+          "booker": {
+            "type": "object",
+            "properties": {
+              "address": {
+                "type": "string",
+                "maxLength": 254,
+                "format": "email",
+                "pattern": "^(?:[A-Za-z0-9_'+\\-]+\\.)*[A-Za-z0-9_'+\\-]*[A-Za-z0-9_+-]@(?:[A-Za-z0-9][A-Za-z0-9\\-]*\\.)+[A-Za-z]{2,}$"
+              },
+              "name": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "maxLength": 200
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "required": ["address", "name"],
+            "additionalProperties": false
+          },
+          "answers": {
+            "default": [],
+            "maxItems": 10,
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "question_id": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 40,
+                  "pattern": "^[A-Za-z0-9_-]+$"
+                },
+                "label": {
+                  "type": "string",
+                  "maxLength": 120
+                },
+                "value": {
+                  "type": "string",
+                  "maxLength": 2000
+                }
+              },
+              "required": ["question_id", "label", "value"],
+              "additionalProperties": false
+            },
+            "description": "Guest answers, including phone numbers for phone questions."
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+          }
+        },
+        "required": [
+          "mailbox_id",
+          "mailbox_address",
+          "booking_page_id",
+          "booking_page_name",
+          "booking_page_kind",
+          "event_id",
+          "starts_at",
+          "ends_at",
+          "duration_minutes",
+          "time_zone",
+          "booker",
+          "answers",
+          "created_at"
+        ],
+        "additionalProperties": false
+      },
+      "BookingCancelledWebhookData": {
+        "type": "object",
+        "properties": {
+          "booking_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 255
+          },
+          "booking_page_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 255
+          },
+          "mailbox_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 255
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": ["booking_id", "booking_page_id", "mailbox_id"],
+        "additionalProperties": false
+      },
+      "BookingRescheduledWebhookData": {
+        "type": "object",
+        "properties": {
+          "booking_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 255
+          },
+          "booking_page_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 255
+          },
+          "mailbox_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 255
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "old_starts_at": {
+            "type": "string",
+            "format": "date-time",
+            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+          },
+          "old_ends_at": {
+            "type": "string",
+            "format": "date-time",
+            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+          },
+          "starts_at": {
+            "type": "string",
+            "format": "date-time",
+            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+          },
+          "ends_at": {
+            "type": "string",
+            "format": "date-time",
+            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+          }
+        },
+        "required": [
+          "booking_id",
+          "booking_page_id",
+          "mailbox_id",
+          "old_starts_at",
+          "old_ends_at",
+          "starts_at",
+          "ends_at"
+        ],
+        "additionalProperties": false
       }
     },
     "responses": {

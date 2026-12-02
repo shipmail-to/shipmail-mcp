@@ -1,0 +1,68 @@
+{
+  "brand": {
+    "logoUrl": null,
+    "logoWidth": 120,
+    "name": ""
+  },
+  "colors": {
+    "accent": {
+      "light": "#141211",
+      "dark": null
+    },
+    "text": {
+      "light": "#141211",
+      "dark": null
+    },
+    "muted": {
+      "light": "#64615A",
+      "dark": null
+    },
+    "background": {
+      "light": "#ffffff",
+      "dark": null
+    },
+    "surface": {
+      "light": "#F5F4F1",
+      "dark": null
+    },
+    "border": {
+      "light": "#E2DFD8",
+      "dark": null
+    }
+  },
+  "type": {
+    "headingFont": "host-grotesk",
+    "bodyFont": "host-grotesk",
+    "baseSize": 16,
+    "headingScale": "medium",
+    "headingWeight": 700,
+    "headingCase": "as-written",
+    "headingColor": "text"
+  },
+  "shape": {
+    "corners": "round",
+    "borderWeight": "hairline",
+    "contentWidth": 640,
+    "contentCard": false,
+    "spacingDensity": "comfortable"
+  },
+  "components": {
+    "buttonStyle": "filled",
+    "buttonColor": "accent",
+    "dividerStyle": "solid",
+    "imageCorners": "round",
+    "linkUnderline": true
+  },
+  "header": {
+    "style": "none",
+    "align": "left",
+    "background": "none",
+    "showIssueDate": false
+  },
+  "footer": {
+    "align": "left",
+    "socialLinks": false,
+    "textColor": "muted"
+  },
+  "darkMode": false
+}

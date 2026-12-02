@@ -1,5 +1,26 @@
 # Changelog
 
+## 0.9.16 (2026-12-02)
+
+
+### Features
+
+* Shipmail Raycast extension, verification_code and GET /organizations
+
+
+### Bug Fixes
+
+* **mcp:** keep the public MCP package free of the private contract package
+
+## 0.9.15 (2026-12-01)
+
+
+### Features
+
+* **bookings:** guest cancellations, booking history API, multiple reminders and email fixes
+* **newsletters:** Design tab, design API and docs
+* **team:** invite colleagues by their work address
+
 ## 0.9.14 (2026-11-30)
 
 

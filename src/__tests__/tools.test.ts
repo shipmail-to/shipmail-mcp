@@ -193,6 +193,8 @@ describe("registerTools", () => {
       "shipmail_list_member_invitations",
       "shipmail_invite_member",
       "shipmail_cancel_member_invitation",
+      "shipmail_approve_member_invitation",
+      "shipmail_reject_member_invitation",
       "shipmail_grant_member_mailbox_access",
       "shipmail_revoke_member_mailbox_access",
       "shipmail_list_webhooks",

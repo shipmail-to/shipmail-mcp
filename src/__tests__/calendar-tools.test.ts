@@ -85,6 +85,7 @@ function bookingPayload() {
     max_bookings_per_day: null,
     max_bookings_per_week: null,
     reminder_minutes_before: null,
+    reminders_minutes_before: [],
     follow_up_minutes_after: null,
     follow_up_message: null,
     created_at: "2026-01-01T00:00:00Z",
@@ -534,4 +535,22 @@ describe("calendar + booking MCP tools", () => {
     expect(url.pathname).toBe("/api/v1/calendar/events/evt%3Aopaque.123");
     expect(url.searchParams.get("mailbox")).toBe(ADDRESS);
   });
+});
+
+test("list_bookings reads booking records with calendar filters", async () => {
+  const client = await buildPair(() => ({
+    data: [],
+    pagination: { next_cursor: null, has_more: false, limit: 25 },
+  }));
+  const result = await client.callTool({
+    name: "shipmail_list_bookings",
+    arguments: { booking_page_id: "bkp_123", status: "cancelled", limit: 25 },
+  });
+  const request = captured.at(-1);
+  expect(request?.method).toBe("GET");
+  const url = new URL(request?.url ?? "");
+  expect(url.pathname).toBe("/api/v1/bookings");
+  expect(url.searchParams.get("booking_page_id")).toBe("bkp_123");
+  expect(url.searchParams.get("status")).toBe("cancelled");
+  expect(result.isError).not.toBe(true);
 });

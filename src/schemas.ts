@@ -17,6 +17,12 @@ import {
 } from "shipmail";
 import { z } from "zod/v4";
 
+import { bookingAnswerSchema, bookingReminderOffsetsSchema } from "./booking-contract.js";
+import {
+  newsletterDesignPublishSchema,
+  newsletterDesignSchema,
+  newsletterDesignStateSchema,
+} from "./newsletter-design-contract.js";
 import { isPublicHttpsUrl } from "./url-policy.js";
 
 // A value set the server owns and adds to: suppression reasons and sources, recipient statuses
@@ -761,6 +767,12 @@ export const inboxMessageSchema = z.object({
     .nullish()
     .describe(
       "For out_of_office and auto_reply mail, up to 5 addresses the reply names, such as a colleague to contact instead. Leaves out the sender, the receiving mailbox and the organization's own domains. Null for any other category.",
+    ),
+  verification_code: z
+    .string()
+    .nullish()
+    .describe(
+      "The sign-in, verification or one-time code the message carries, such as 482913. Null when there is none, for drafts, for a message in Junk and while the message is held.",
     ),
 });
 
@@ -1598,6 +1610,8 @@ export const memberSchema = z.object({
 });
 
 export const invitationSchema = z.object({
+  status: z.enum(["pending", "awaiting_approval", "expired"]),
+  claim: z.object({ email: z.string(), claimed_at: z.string() }).nullable(),
   object: z.literal("invitation"),
   id: z.string(),
   email: z.string(),
@@ -3600,7 +3614,9 @@ export const listWebhooksInputSchema = paginationInputSchema;
 export const listMembersInputSchema = paginationInputSchema;
 export const inviteMemberInputSchema = z
   .object({
-    email: emailSchema.describe("Address to invite. The person creates their own account."),
+    email: emailSchema.describe(
+      "Work or personal address to invite. A work-address invitee accepts with a personal account.",
+    ),
     role: z.enum(INVITATION_ROLES),
     mailbox_access: z
       .enum(MEMBER_MAILBOX_ACCESS_SCOPES)
@@ -4859,7 +4875,7 @@ export const newsletterTestSendOutputSchema = z.object({
   test_send: newsletterTestSendSchema,
 });
 
-const newsletterCalloutVariantSchema = z.enum(["accent", "info", "warning", "success"]);
+const newsletterCalloutVariantSchema = z.enum(["accent", "info", "warning", "success", "surface"]);
 const newsletterColumnRatioSchema = z.enum(["50-50", "33-67", "67-33"]);
 const newsletterButtonAlignSchema = z.enum(["left", "center", "right"]);
 const newsletterColumnImageFitSchema = z.enum(["natural", "contain", "cover"]);
@@ -4986,6 +5002,7 @@ function newsletterBlockSchema({
     }),
     z.object({
       type: z.literal("button"),
+      color_role: z.enum(["accent", "text"]).optional(),
       visibility,
       label: blockText.max(120),
       url: linkUrl,
@@ -5392,7 +5409,23 @@ export const newsletterAssetUploadPreparationOutputSchema = z.object({
     }),
   ]),
 });
+export const audienceDesignOutputSchema = z.object({ design: newsletterDesignStateSchema });
+export const updateAudienceDesignInputSchema = z.object({
+  id: idSchema.describe("Audience ID."),
+  design: newsletterDesignSchema.describe("The complete replacement design draft."),
+});
+
+export const publishAudienceDesignInputSchema = newsletterDesignPublishSchema.extend({
+  id: idSchema.describe("Audience ID."),
+  expected_draft: newsletterDesignPublishSchema.shape.expected_draft.describe(
+    "The complete design object the user approved after previewing it.",
+  ),
+});
+
 export const previewNewsletterInputSchema = z.object({
+  design: newsletterDesignSchema
+    .optional()
+    .describe("Use this design for the email preview without saving it."),
   id: idSchema.describe("Newsletter ID."),
   preview_as: z
     .discriminatedUnion("type", [
@@ -5876,7 +5909,8 @@ export const bookingPageSchema = z.object({
   date_overrides: z.array(bookingPageDateOverrideSchema),
   max_bookings_per_day: z.number().nullable(),
   max_bookings_per_week: z.number().nullable(),
-  reminder_minutes_before: z.literal(BOOKING_PAGE_REMINDER_MINUTES).nullable(),
+  reminder_minutes_before: z.number().int().nullable(),
+  reminders_minutes_before: bookingReminderOffsetsSchema.optional(),
   follow_up_minutes_after: z.literal(BOOKING_PAGE_FOLLOW_UP_MINUTES).nullable(),
   follow_up_message: z.string().nullable(),
   created_at: z.string(),
@@ -6204,10 +6238,10 @@ const bookingPageSchedulingInputShape = {
     .nullish()
     .describe("Most bookings per week (Monday to Sunday). Null means no cap."),
   reminder_minutes_before: z
-    .literal(BOOKING_PAGE_REMINDER_MINUTES)
+    .union([z.literal(BOOKING_PAGE_REMINDER_MINUTES), bookingReminderOffsetsSchema])
     .nullish()
     .describe(
-      "Email the person who booked this many minutes before the start: 15, 60, 120, 1440 or 2880. Null turns it off.",
+      "Email the person who booked at up to three distinct offsets of 5 to 10080 minutes before the start. An empty array or null turns reminders off.",
     ),
   follow_up_minutes_after: z
     .literal(BOOKING_PAGE_FOLLOW_UP_MINUTES)
@@ -6769,3 +6803,39 @@ export const startNewsletterFlowRunsInputSchema = newsletterFlowMutationInputSch
 export const stopNewsletterFlowRunInputSchema = newsletterFlowByIdInputSchema.extend({
   run_id: newsletterFlowRunIdSchema,
 });
+
+export const listBookingsInputSchema = paginationInputSchema.extend({
+  booking_page_id: z
+    .string()
+    .regex(/^bkp_[0-9a-z]+$/)
+    .optional(),
+  status: z.enum(["confirmed", "cancelled"]).optional(),
+  from: z.iso.datetime({ offset: true }).optional(),
+  to: z.iso.datetime({ offset: true }).optional(),
+});
+
+export const bookingsOutputSchema = z.object({
+  data: z.array(
+    z.object({
+      id: z.string(),
+      booking_page_id: z.string(),
+      mailbox_address: z.email(),
+      status: z.enum(["confirmed", "cancelled"]),
+      starts_at: z.iso.datetime(),
+      ends_at: z.iso.datetime(),
+      booker: z.object({ name: z.string(), address: z.email() }),
+      booker_time_zone: z.string().nullable(),
+      answers: z.array(bookingAnswerSchema).nullable(),
+      created_at: z.iso.datetime(),
+      updated_at: z.iso.datetime(),
+    }),
+  ),
+  pagination: paginationSchema,
+});
+
+export const uploadDomainLogoInputSchema = z.object({
+  id: z.string().uuid(),
+  content_type: z.enum(["image/png", "image/jpeg"]),
+  data_base64: z.base64().min(4).max(1_398_104),
+});
+export const domainLogoOutputSchema = z.object({ url: z.url() });

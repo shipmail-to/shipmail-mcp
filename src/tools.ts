@@ -63,6 +63,7 @@ import {
   addSubscribersBatchInputSchema,
   addSuppressionInputSchema,
   attachmentComposerOutputSchema,
+  audienceDesignOutputSchema,
   audienceFeedInputSchema,
   audienceFeedMutationInputSchema,
   audienceFeedOutputSchema,
@@ -82,6 +83,7 @@ import {
   bookingPageSlotsOutputSchema,
   bookingPagesOutputSchema,
   bookingSettingsOutputSchema,
+  bookingsOutputSchema,
   calendarAvailabilityInputSchema,
   calendarAvailabilityOutputSchema,
   calendarEventMutationOutputSchema,
@@ -138,6 +140,7 @@ import {
   deleteWelcomeStepInputSchema,
   domainDnsRecordsOutputSchema,
   domainHealthOutputSchema,
+  domainLogoOutputSchema,
   domainOutputSchema,
   domainSearchOutputSchema,
   domainsOutputSchema,
@@ -194,6 +197,7 @@ import {
   listAudiencesInputSchema,
   listBookingLinksInputSchema,
   listBookingPagesInputSchema,
+  listBookingsInputSchema,
   listCalendarEventsInputSchema,
   listCustomersInputSchema,
   listDomainsInputSchema,
@@ -281,6 +285,7 @@ import {
   prepareStagedAttachmentUploadInputSchema,
   previewNewsletterInputSchema,
   previewTemplateInputSchema,
+  publishAudienceDesignInputSchema,
   publishNewsletterFlowInputSchema,
   publishNewsletterFlowOutputSchema,
   readMailboxInboxAttachmentInputSchema,
@@ -354,6 +359,7 @@ import {
   transactionalSenderOutputSchema,
   transactionalSendersOutputSchema,
   unsubscribeSubscriberInputSchema,
+  updateAudienceDesignInputSchema,
   updateAudienceFeedInputSchema,
   updateAudienceInputSchema,
   updateAutomationInputSchema,
@@ -385,6 +391,7 @@ import {
   updateWebhookInputSchema,
   updateWelcomeSequenceInputSchema,
   updateWelcomeStepInputSchema,
+  uploadDomainLogoInputSchema,
   uploadNewsletterAssetWithFileInputSchema,
   upsertCustomerInputSchema,
   verificationOutputSchema,
@@ -489,6 +496,8 @@ const SESSION_LIMITS: Readonly<Record<string, number>> = {
   shipmail_delete_inbox_message: 10,
   shipmail_invite_member: 10,
   shipmail_cancel_member_invitation: 20,
+  shipmail_approve_member_invitation: 20,
+  shipmail_reject_member_invitation: 20,
   shipmail_grant_member_mailbox_access: 20,
   shipmail_revoke_member_mailbox_access: 20,
   shipmail_add_suppression: 50,
@@ -1225,6 +1234,51 @@ export function registerTools(
             mutationOptions(args),
           ),
         })),
+    );
+  });
+
+  registerIfAllowed("shipmail_upload_domain_logo", () => {
+    server.registerTool(
+      "shipmail_upload_domain_logo",
+      {
+        title: "Upload Domain Logo",
+        description: "Replace a domain's public logo with a PNG or JPEG image up to 1 MiB.",
+        inputSchema: uploadDomainLogoInputSchema,
+        outputSchema: domainLogoOutputSchema,
+        annotations: {
+          readOnlyHint: false,
+          destructiveHint: true,
+          idempotentHint: true,
+          openWorldHint: false,
+        },
+      },
+      async ({ id, content_type, data_base64 }) =>
+        runTool("shipmail_upload_domain_logo", domainLogoOutputSchema, () =>
+          client.domains.uploadLogo(id, Buffer.from(data_base64, "base64"), content_type),
+        ),
+    );
+  });
+
+  registerIfAllowed("shipmail_remove_domain_logo", () => {
+    server.registerTool(
+      "shipmail_remove_domain_logo",
+      {
+        title: "Remove Domain Logo",
+        description: "Remove the public logo from a domain.",
+        inputSchema: getByIdInputSchema,
+        outputSchema: acknowledgmentOutputSchema,
+        annotations: {
+          readOnlyHint: false,
+          destructiveHint: true,
+          idempotentHint: true,
+          openWorldHint: false,
+        },
+      },
+      async ({ id }) =>
+        runTool("shipmail_remove_domain_logo", acknowledgmentOutputSchema, async () => {
+          await client.domains.removeLogo(id);
+          return { result: { ok: true, id } };
+        }),
     );
   });
 
@@ -3607,7 +3661,7 @@ export function registerTools(
       {
         title: "List Scheduled Messages",
         description:
-          "List future scheduled messages. Set include_held to include undo-send holds that have not begun dispatch.",
+          "List future scheduled messages within your mailbox access. Set include_held to include undo-send holds that have not begun dispatch.",
         inputSchema: listScheduledMessagesInputSchema,
         outputSchema: scheduledMessagesOutputSchema,
         annotations: { readOnlyHint: true, openWorldHint: true },
@@ -3625,7 +3679,7 @@ export function registerTools(
       {
         title: "Get Scheduled Message",
         description:
-          "Inspect one future scheduled message or undo-send hold, including its recipients, body, and attachment metadata.",
+          "Inspect one future scheduled message or undo-send hold in a mailbox you can access, including its recipients, body, and attachment metadata.",
         inputSchema: getScheduledMessageInputSchema,
         outputSchema: scheduledMessageOutputSchema,
         annotations: { readOnlyHint: true, openWorldHint: true },
@@ -3643,7 +3697,7 @@ export function registerTools(
       {
         title: "Update Scheduled Message",
         description:
-          "Replace the recipients, content, staged attachments, and delivery time of a future scheduled message before dispatch begins.",
+          "Replace the recipients, content, staged attachments, and delivery time of a future scheduled message in a mailbox you can access before dispatch begins.",
         inputSchema: updateScheduledMessageInputSchema,
         outputSchema: scheduledMessageOutputSchema,
         annotations: {
@@ -3673,7 +3727,7 @@ export function registerTools(
       {
         title: "Cancel Scheduled Message",
         description:
-          "Cancel one future scheduled message or undo-send hold before dispatch begins. Delivery cannot be cancelled after dispatch starts.",
+          "Cancel one future scheduled message or undo-send hold in a mailbox you can access before dispatch begins. Delivery cannot be cancelled after dispatch starts.",
         inputSchema: idempotentByIdInputSchema,
         outputSchema: acknowledgmentOutputSchema,
         annotations: {
@@ -3861,7 +3915,7 @@ export function registerTools(
       {
         title: "List Member Invitations",
         description:
-          "List pending, unexpired invitations to join the organization, newest first. Selected mailbox IDs are limited to mailboxes visible to this API credential and may be partial.",
+          "List pending invitations and work-address claims, including expired claims until they are canceled or replaced, newest first. Selected mailbox IDs are limited to mailboxes visible to this API credential and may be partial.",
         outputSchema: invitationsOutputSchema,
         annotations: { readOnlyHint: true, openWorldHint: false },
       },
@@ -3877,7 +3931,7 @@ export function registerTools(
       "shipmail_invite_member",
       {
         title: "Invite Member",
-        description: `Invite a person to the organization as an admin or member. The invitee receives an email and creates their own account; no credential is returned. Use an address outside the organization's own domains, such as the person's personal email: an address on one of them is refused. Share only the mailboxes they need with mailbox_ids; "all" is allowed only when the person behind this credential reads every mailbox and the credential is not restricted. Set manage_only for an Admin who sets up the organization without reading mail and without a seat. ${membersWriteNote}`,
+        description: `Invite a person to the organization as an admin or member. The invitee receives an email and creates their own account; no credential is returned. The address may be their work address on one of the organization's domains or their personal email; with a work address they accept using a personal email or a Google account, never the work address. A work address without a mailbox on a domain whose mail Shipmail receives returns code=invite_no_mailbox. A work-address acceptance creates a claim. Review the claimant’s sign-in address before approving the claim. Share only the mailboxes they need with mailbox_ids; "all" is allowed only when the person behind this credential reads every mailbox and the credential is not restricted. Set manage_only for an Admin who sets up the organization without reading mail and without a seat. ${membersWriteNote}`,
         inputSchema: inviteMemberInputSchema,
         outputSchema: invitationOutputSchema,
         annotations: {
@@ -3909,7 +3963,7 @@ export function registerTools(
       "shipmail_cancel_member_invitation",
       {
         title: "Cancel Member Invitation",
-        description: `Cancel a pending invitation so its link stops working. ${membersWriteNote}`,
+        description: `Cancel an unclaimed invitation or remove an expired claim from the list. ${membersWriteNote}`,
         inputSchema: getByIdInputSchema,
         outputSchema: acknowledgmentOutputSchema,
         annotations: {
@@ -3926,6 +3980,38 @@ export function registerTools(
         }),
     );
   });
+
+  for (const decision of ["approve", "reject"]) {
+    const approve = decision === "approve";
+    const name = approve
+      ? "shipmail_approve_member_invitation"
+      : "shipmail_reject_member_invitation";
+    registerIfAllowed(name, () => {
+      server.registerTool(
+        name,
+        {
+          title: approve ? "Approve Member Invitation" : "Reject Member Invitation",
+          description: approve
+            ? `Approve a work-address claim and grant the invitation's role and access. Ask the person who knows the colleague to confirm that the claimant's sign-in address belongs to them. ${membersWriteNote}`
+            : `Reject a work-address claim and cancel the invitation. Send a new invitation if needed. ${membersWriteNote}`,
+          inputSchema: getByIdInputSchema,
+          outputSchema: acknowledgmentOutputSchema,
+          annotations: {
+            readOnlyHint: false,
+            destructiveHint: true,
+            idempotentHint: false,
+            openWorldHint: false,
+          },
+        },
+        async ({ id }) =>
+          runTool(name, acknowledgmentOutputSchema, async () => {
+            if (approve) await client.members.approveInvitation(id);
+            else await client.members.rejectInvitation(id);
+            return { result: { ok: true, id } };
+          }),
+      );
+    });
+  }
 
   registerIfAllowed("shipmail_grant_member_mailbox_access", () => {
     server.registerTool(
@@ -5321,7 +5407,7 @@ export function registerTools(
       {
         title: "Preview Newsletter",
         description:
-          "Render a newsletter into the full email exactly as delivered: subject, HTML and text with the footer (business name, postal address, unsubscribe link) and the headers such as List-Unsubscribe and Reply-To, plus archive HTML, warnings and a counted URL breakdown. Links are not tracked. preview_as renders for sample merge values (the default) or for one subscriber a send would reach; a subscriber preview needs the audiences:read scope and fails with not found for a reader the send would skip.",
+          "Render a newsletter into the full email exactly as delivered: subject, HTML and text with the footer (business name, postal address, unsubscribe link) and the headers such as List-Unsubscribe and Reply-To, plus archive HTML, warnings and a counted URL breakdown. Links are not tracked. preview_as renders for sample merge values (the default) or for one subscriber a send would reach; a subscriber preview needs the audiences:read scope and fails with not found for a reader the send would skip. Pass design to preview a proposed design without saving it.",
         inputSchema: previewNewsletterInputSchema,
         outputSchema: newsletterPreviewOutputSchema,
         annotations: { readOnlyHint: true, openWorldHint: false },
@@ -5330,7 +5416,12 @@ export function registerTools(
         runTool("shipmail_preview_newsletter", newsletterPreviewOutputSchema, async () => ({
           preview: await client.newsletters.preview(
             args.id,
-            args.preview_as === undefined ? undefined : { preview_as: args.preview_as },
+            args.preview_as === undefined && args.design === undefined
+              ? undefined
+              : {
+                  ...(args.preview_as ? { preview_as: args.preview_as } : {}),
+                  ...(args.design ? { design: args.design } : {}),
+                },
           ),
         })),
     );
@@ -5675,6 +5766,68 @@ export function registerTools(
       async ({ id }) =>
         runTool("shipmail_get_audience", audienceOutputSchema, async () => ({
           audience: await client.audiences.get(id),
+        })),
+    );
+  });
+
+  registerIfAllowed("shipmail_get_audience_design", () => {
+    server.registerTool(
+      "shipmail_get_audience_design",
+      {
+        title: "Get Audience Design",
+        description: "Get an audience's draft design, published design and published version ID.",
+        inputSchema: getByIdInputSchema,
+        outputSchema: audienceDesignOutputSchema,
+        annotations: { readOnlyHint: true, openWorldHint: false },
+      },
+      ({ id }) =>
+        runTool("shipmail_get_audience_design", audienceDesignOutputSchema, async () => ({
+          design: await client.audiences.getDesign(id),
+        })),
+    );
+  });
+
+  registerIfAllowed("shipmail_update_audience_design", () => {
+    server.registerTool(
+      "shipmail_update_audience_design",
+      {
+        title: "Update Audience Design Draft",
+        description: "Replace an audience's entire draft design. The draft stays unpublished.",
+        inputSchema: updateAudienceDesignInputSchema,
+        outputSchema: audienceDesignOutputSchema,
+        annotations: {
+          readOnlyHint: false,
+          destructiveHint: false,
+          idempotentHint: true,
+          openWorldHint: false,
+        },
+      },
+      ({ id, design }) =>
+        runTool("shipmail_update_audience_design", audienceDesignOutputSchema, async () => ({
+          design: await client.audiences.updateDesign(id, design),
+        })),
+    );
+  });
+
+  registerIfAllowed("shipmail_publish_audience_design", () => {
+    server.registerTool(
+      "shipmail_publish_audience_design",
+      {
+        title: "Publish Audience Design",
+        description:
+          "Publish an audience's saved design after asking the user to approve the previewed design. Pass that exact design as expected_draft. If the saved draft changed, the tool returns a conflict. Publishing restyles styled draft issues and updates the website design. Sent and scheduled issues keep their designs.",
+        inputSchema: publishAudienceDesignInputSchema,
+        outputSchema: audienceDesignOutputSchema,
+        annotations: {
+          readOnlyHint: false,
+          destructiveHint: false,
+          idempotentHint: false,
+          openWorldHint: true,
+        },
+      },
+      ({ id, expected_draft }) =>
+        runTool("shipmail_publish_audience_design", audienceDesignOutputSchema, async () => ({
+          design: await client.audiences.publishDesign(id, expected_draft),
         })),
     );
   });
@@ -6893,6 +7046,22 @@ export function registerTools(
             mutationOptions(args),
           ),
         })),
+    );
+  });
+
+  registerIfAllowed("shipmail_list_bookings", () => {
+    server.registerTool(
+      "shipmail_list_bookings",
+      {
+        title: "List Bookings",
+        description:
+          "List bookings and guest answers for permitted calendars, ordered by start time. The from bound is inclusive and the to bound is exclusive.",
+        inputSchema: listBookingsInputSchema,
+        outputSchema: bookingsOutputSchema,
+        annotations: { readOnlyHint: true, openWorldHint: false },
+      },
+      async (args) =>
+        runTool("shipmail_list_bookings", bookingsOutputSchema, () => client.bookings.list(args)),
     );
   });
 

@@ -5,6 +5,7 @@ import { ShipmailClient } from "shipmail";
 
 import { newsletterAssetsOutputSchema } from "../schemas.js";
 import { registerTools } from "../tools.js";
+import designFixture from "./fixtures/newsletter-design.json";
 
 type CapturedRequest = {
   readonly url: URL;
@@ -203,6 +204,15 @@ async function buildPair(captured: CapturedRequest[]): Promise<Client> {
       }
       if (url.pathname.endsWith("/welcome-sequence/steps")) {
         return Response.json(welcomeStepPayload(), { status: 201 });
+      }
+      if (url.pathname.endsWith("/design") || url.pathname.endsWith("/design/publish")) {
+        return Response.json({
+          object: "newsletter_design",
+          audience_id: "aud_123",
+          draft: designFixture,
+          published_version_id: null,
+          published: null,
+        });
       }
       if (url.pathname.endsWith("/preview")) return Response.json(PREVIEW);
       if (url.pathname === "/api/v1/newsletter-domains/nwsdom_1") {
@@ -689,4 +699,44 @@ describe("newsletter consent and results tools", () => {
     expect(invalid.isError).toBe(true);
     expect(captured).toHaveLength(2);
   });
+});
+
+test("audience design MCP tools use the design routes and require approval to publish", async () => {
+  const captured: CapturedRequest[] = [];
+  const client = await buildPair(captured);
+  try {
+    const { tools } = await client.listTools();
+    expect(
+      tools.find(({ name }) => name === "shipmail_publish_audience_design")?.description,
+    ).toContain("user to approve");
+    const id = "aud_123";
+    const draft = { id, design: designFixture };
+    const unapproved = await client.callTool({
+      name: "shipmail_publish_audience_design",
+      arguments: { id },
+    });
+    expect(unapproved.isError).toBe(true);
+    expect(captured).toHaveLength(0);
+    for (const [name, args] of [
+      ["shipmail_get_audience_design", { id }],
+      ["shipmail_update_audience_design", draft],
+      ["shipmail_publish_audience_design", { id, expected_draft: designFixture }],
+      ["shipmail_preview_newsletter", { ...draft, id: "nws_123" }],
+    ] satisfies readonly (readonly [string, Record<string, unknown>])[]) {
+      const result = await client.callTool({ name, arguments: args });
+      expect(result.isError).not.toBe(true);
+    }
+    expect(captured.map(({ url, method, body }) => [url.pathname, method, body])).toEqual([
+      ["/api/v1/audiences/aud_123/design", "GET", undefined],
+      ["/api/v1/audiences/aud_123/design", "PUT", JSON.stringify(designFixture)],
+      [
+        "/api/v1/audiences/aud_123/design/publish",
+        "POST",
+        JSON.stringify({ expected_draft: designFixture }),
+      ],
+      ["/api/v1/newsletters/nws_123/preview", "POST", JSON.stringify({ design: designFixture })],
+    ]);
+  } finally {
+    await client.close();
+  }
 });

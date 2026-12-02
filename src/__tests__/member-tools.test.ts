@@ -109,6 +109,8 @@ describe("member tools", () => {
 
 const INVITATION = invitationSchema.parse({
   object: "invitation",
+  status: "pending",
+  claim: null,
   id: "inv_sam",
   email: "sam@example.com",
   role: "member",
@@ -207,6 +209,25 @@ describe("member write tools", () => {
     ]);
   });
 
+  test.each(["invite_no_mailbox"])("reports the %s refusal", async (code) => {
+    const { result } = await callWriteTool(
+      "shipmail_invite_member",
+      { email: "sam@acme.com", role: "member" },
+      () =>
+        Response.json(
+          {
+            error: { type: "validation_error", code, message: "Invitation refused." },
+          },
+          { status: 422 },
+        ),
+    );
+
+    expect(result.isError).toBe(true);
+    expect(result.content).toContainEqual(
+      expect.objectContaining({ type: "text", text: expect.stringContaining(`code=${code}`) }),
+    );
+  });
+
   test("invite passes manage_only and refuses it with mailboxes", async () => {
     const { result, requests } = await callWriteTool(
       "shipmail_invite_member",
@@ -247,6 +268,19 @@ describe("member write tools", () => {
     expect(
       inviteMemberInputSchema.safeParse({ email: "ops@example.com", role: "owner" }).success,
     ).toBe(false);
+  });
+
+  test.each(["approve", "reject"])("%s invitation claim", async (decision) => {
+    const { result, requests } = await callWriteTool(
+      `shipmail_${decision}_member_invitation`,
+      { id: "inv_sam" },
+      () => new Response(null, { status: 204 }),
+    );
+    expect(result.isError).toBeFalsy();
+    expect(result.structuredContent).toEqual({ result: { ok: true, id: "inv_sam" } });
+    expect(requests.map((request) => `${request.method} ${request.path}`)).toEqual([
+      `POST /api/v1/members/invitations/inv_sam/${decision}`,
+    ]);
   });
 
   test("cancel invitation acknowledges the cancelled ID", async () => {
