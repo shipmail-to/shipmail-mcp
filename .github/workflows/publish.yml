@@ -14,7 +14,7 @@ on:
         default: true
 
 permissions:
-  contents: read
+  contents: write
   id-token: write
 
 concurrency:
@@ -136,3 +136,21 @@ jobs:
       - name: Verify marketplace release
         if: ${{ github.event_name == 'push' || !inputs.dry_run }}
         run: bun scripts/verify-marketplace-release.ts
+
+      - name: Create GitHub release
+        if: ${{ github.event_name == 'push' || !inputs.dry_run }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version="$(node -p "require('./package.json').version")"
+          if gh release view "v${version}" >/dev/null 2>&1; then
+            echo "::notice title=Release exists::v${version} already has a GitHub release."
+            exit 0
+          fi
+          awk -v heading="## ${version} " 'index($0, heading) == 1 { found = 1; next } found && /^## / { exit } found' \
+            CHANGELOG.md > release-notes.md
+          gh release create "v${version}" dist/shipmail-mcp.mcpb \
+            --title "shipmail-mcp ${version}" \
+            --notes-file release-notes.md \
+            --target "${GITHUB_SHA}" \
+            --latest
