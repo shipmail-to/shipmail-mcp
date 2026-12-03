@@ -40,7 +40,7 @@
       "Turn this month's changelog into a newsletter and send me a test."
     ],
     "composerIcon": "./assets/shipmail-mark.png",
-    "logo": "./assets/shipmail-logo.png"
+    "logo": "./assets/shipmail-mark.png"
   },
   "mcpServers": "./.mcp.json"
 }
