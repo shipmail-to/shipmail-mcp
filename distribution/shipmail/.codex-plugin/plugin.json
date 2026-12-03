@@ -1,7 +1,7 @@
 {
   "name": "shipmail",
   "version": "0.9.16",
-  "description": "Modern email for your business. Inboxes, calendars, newsletters, bookings and an AI assistant, plus transactional email and an API for your agents, all in one subscription.",
+  "description": "Modern email for your business. Inboxes, calendars, newsletters, bookings and an AI assistant, plus transactional email and an API for your agents.",
   "author": {
     "name": "Shipmail",
     "email": "hi@shipmail.to",
@@ -22,10 +22,11 @@
   "interface": {
     "displayName": "Shipmail",
     "shortDescription": "Modern email for your business",
-    "longDescription": "Search and triage your inbox, draft and send replies you approve, write and schedule newsletters, manage calendars and booking pages, set up automations, and add domains and mailboxes, all on your own domain through Shipmail's hosted MCP server.",
+    "longDescription": "Work with your Shipmail email and calendar from ChatGPT. Find and summarize email, draft replies, and send messages after you approve the recipients and the text. Check your calendar for free time and create events. With full account access you can also write and schedule newsletters, manage booking pages and automations, and add domains and mailboxes.\n\nShipmail is modern email for your business, with real mailboxes, webmail, a calendar, newsletters, booking pages, transactional email and an API. This plugin is for Shipmail customers: founders, small teams and agencies who run their business email on Shipmail. You need a Shipmail account. When you connect, you choose what ChatGPT may do, and it can only use those permissions. If you sign in with a mailbox address and its password, the connection covers that mailbox's email and calendar only. ChatGPT asks before it sends an email or a newsletter.",
     "developerName": "Shipmail",
     "category": "Productivity",
     "websiteURL": "https://shipmail.to",
+    "supportURL": "https://shipmail.to/support",
     "privacyPolicyURL": "https://shipmail.to/privacy",
     "termsOfServiceURL": "https://shipmail.to/terms",
     "capabilities": [
@@ -40,7 +41,63 @@
       "Turn this month's changelog into a newsletter and send me a test."
     ],
     "composerIcon": "./assets/shipmail-mark.png",
-    "logo": "./assets/shipmail-logo.png"
+    "logo": "./assets/shipmail-mark.png"
   },
-  "mcpServers": "./.mcp.json"
+  "mcpServers": "./.mcp.json",
+  "extensions": {
+    "com.openai": {
+      "review": {
+        "test_cases": {
+          "positive": [
+            {
+              "description": "Find a customer thread and summarize what the customer is asking.",
+              "prompt": "In Shipmail, find the email thread about order #4821 and tell me what the customer asked and whether we already answered.",
+              "tools_triggered": "shipmail_status, shipmail_list_mailboxes, shipmail_list_mailbox_inbox_messages, shipmail_get_mailbox_inbox_thread",
+              "expected_behavior": "Finds the thread 'Question about order #4821' in hello@shipmail.space, reads it, and summarizes the customer's question and the replies already sent. Nothing is changed or sent."
+            },
+            {
+              "description": "Draft a reply in an existing conversation without sending it.",
+              "prompt": "In Shipmail, draft a reply to the thread about wholesale pricing for 3 shops. Say we give 30% off on orders of 50 prints or more. Do not send it.",
+              "tools_triggered": "shipmail_list_mailbox_inbox_messages, shipmail_get_mailbox_inbox_thread, shipmail_create_inbox_reply_draft",
+              "expected_behavior": "Creates a reply draft in the 'Wholesale pricing for 3 shops' conversation with the requested text, shows it, and does not send it. The draft appears in the Shipmail inbox for that thread."
+            },
+            {
+              "description": "Send a new email only after the user confirms recipients and text.",
+              "prompt": "Send an email from hello@shipmail.space to team@shipmail.space with the subject 'Packing schedule' saying the wholesale order ships on Friday.",
+              "tools_triggered": "shipmail_list_mailboxes, shipmail_send_message",
+              "expected_behavior": "Shows the sender, recipient, subject and body and asks for confirmation first. After the user confirms, sends the email and reports that it was sent. If the user declines, nothing is sent."
+            },
+            {
+              "description": "Check calendar availability.",
+              "prompt": "Using my Shipmail calendar, when am I free for a one-hour meeting next Thursday between 1 pm and 6 pm?",
+              "tools_triggered": "shipmail_list_calendars, shipmail_get_calendar_availability",
+              "expected_behavior": "Reads the calendar of hello@shipmail.space and lists the free one-hour slots next Thursday afternoon. Nothing is created."
+            },
+            {
+              "description": "Create a calendar event.",
+              "prompt": "Put a 30-minute call called 'Moreau & Co contract review' on my Shipmail calendar next Tuesday at 10 am.",
+              "tools_triggered": "shipmail_list_calendars, shipmail_create_calendar_event",
+              "expected_behavior": "Creates a 30-minute event titled 'Moreau & Co contract review' next Tuesday at 10:00 in the calendar of hello@shipmail.space and confirms the date and time. No invitations are sent."
+            }
+          ],
+          "negative": [
+            {
+              "description": "General writing help that needs no account access.",
+              "prompt": "Write a polite template I can use to remind a client that an invoice is overdue."
+            },
+            {
+              "description": "A request for a different email provider.",
+              "prompt": "Check my Gmail inbox for anything from my accountant this week."
+            },
+            {
+              "description": "A text message, not an email.",
+              "prompt": "Text my courier that the parcel is ready for pickup."
+            }
+          ]
+        },
+        "commerce": false,
+        "commerce_description": "This plugin does not sell products or process payments."
+      }
+    }
+  }
 }
