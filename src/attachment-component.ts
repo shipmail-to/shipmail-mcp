@@ -99,7 +99,8 @@ export const ATTACHMENT_COMPOSER_HTML = String.raw`<!doctype html>
       text("file", fileName(selectedFile));
       text("to", recipients(input.to));
       text("subject", input.subject);
-      text("delivery", input.scheduled_at ? new Date(input.scheduled_at).toLocaleString() : "Send now");
+      var delivery = input.scheduled_at ? new Date(input.scheduled_at).toLocaleString() : "Send now";
+      text("delivery", input.cancel_if_replied ? delivery + " · Cancel if they reply" : delivery);
       submit.textContent = input.scheduled_at ? "Upload and schedule" : "Upload and send";
 
       if (bridge && typeof bridge.selectFiles === "function") {

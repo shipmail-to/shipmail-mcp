@@ -120,6 +120,16 @@ describe("runtime outputSchema enforcement", () => {
       resource_semantics: "union-v2",
       hold_external_sends: true,
     };
+    const limits = {
+      mailboxes: { used: 4, limit: null },
+      monthly_sends: { used: 120, limit: 3000, resets_at: "2027-01-01T00:00:00.000Z" },
+      daily_recipients: {
+        used: 40,
+        limit: 250,
+        resets_at: "2026-12-08T00:00:00.000Z",
+        throttled: true,
+      },
+    };
     const { server, client } = buildPair(
       routedFetch({
         "/status": { status: "ok", version: "v1", time: "2026-11-24T00:00:00Z", request_id: "r" },
@@ -134,6 +144,7 @@ describe("runtime outputSchema enforcement", () => {
             default_timezone: null,
             ai: { models_enabled: true, automatic_send_enabled: false },
           },
+          limits,
         },
       }),
     );
@@ -145,6 +156,7 @@ describe("runtime outputSchema enforcement", () => {
     expect(result.structuredContent).toMatchObject({
       organization_access: access,
       permissions: { scopes: ["messages:read"], constraints },
+      limits,
     });
   });
 

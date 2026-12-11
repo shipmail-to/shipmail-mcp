@@ -92,6 +92,46 @@ describe("organization_id tool parameter", () => {
   });
 });
 
+describe("organization_id schema reuse", () => {
+  // The hosted route builds a new server for every request. Each build must reuse the extended
+  // schemas, or every tools/list converts all of them to JSON Schema again.
+  function registeredInputSchemas(organizationIds: readonly string[]): Map<string, unknown> {
+    const server = new McpServer({ name: "test", version: "0.0.0" });
+    const schemas = new Map<string, unknown>();
+    const register = server.registerTool.bind(server);
+    server.registerTool = ((...args: Parameters<typeof register>) => {
+      schemas.set(args[0], args[1].inputSchema);
+      return register(...args);
+    }) as typeof server.registerTool;
+    const shipmail = new ShipmailClient({ apiKey: "sk_test", maxRetries: 0 });
+    registerTools(
+      server,
+      shipmail,
+      undefined,
+      organizationIds.map((id) => ({ id, name: `Org ${id}` })),
+    );
+    return schemas;
+  }
+
+  test("reuses the same schema objects for the same organizations", () => {
+    const first = registeredInputSchemas(["org_a", "org_b"]);
+    const second = registeredInputSchemas(["org_a", "org_b"]);
+    expect(first.size).toBeGreaterThan(0);
+    const rebuilt = [...first].filter(([name, schema]) => second.get(name) !== schema);
+    expect(rebuilt.map(([name]) => name)).toEqual([]);
+  });
+
+  test("gives another set of organizations its own description", async () => {
+    await listTools(["org_a", "org_b"]);
+    const tools = await listTools(["org_c", "org_d"]);
+    const status = tools.find((tool) => tool.inputSchema?.properties?.["organization_id"]);
+    expect(JSON.stringify(status?.inputSchema?.properties?.["organization_id"])).toContain("org_c");
+    expect(JSON.stringify(status?.inputSchema?.properties?.["organization_id"])).not.toContain(
+      "org_a",
+    );
+  });
+});
+
 describe("organizations reported by shipmail_status", () => {
   // The router's ambiguity error names organization ids; status is what turns them into names,
   // and it is available on every profile so a caller is never stuck.

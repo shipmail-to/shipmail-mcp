@@ -1,10 +1,12 @@
 import type { CallToolResult } from "@modelcontextprotocol/server";
 import { describe, expect, test } from "bun:test";
 import {
+  AuthorizationError,
   ConflictError,
   InternalServerError,
   NotFoundError,
   QuotaExceededError,
+  RateLimitError,
   ShipmailError,
   ValidationError,
 } from "shipmail";
@@ -119,6 +121,62 @@ describe("errorResult", () => {
     const error = new InternalServerError("internal stuff", "req_abc");
     const text = getText(errorResult(error));
     expect(text).not.toContain("fields=");
+  });
+
+  test("prints detail codes once, for any error that carries them", () => {
+    const quota = new QuotaExceededError("Limit reached", "req_q", undefined, undefined, [
+      { field: "to", code: "monthly_send_limit", message: "a" },
+      { field: "cc", code: "monthly_send_limit", message: "b" },
+      { field: "bcc", code: "daily_recipient_limit", message: "c" },
+      { field: "x", code: "bad code!", message: "d" },
+      { field: "y", message: "no code" },
+    ]);
+    expect(getText(errorResult(quota))).toContain("codes=monthly_send_limit,daily_recipient_limit");
+
+    const validation = new ValidationError("Too large", {
+      status: 413,
+      details: [{ field: "attachments", code: "attachment_too_large", message: "Too large" }],
+    });
+    const text = getText(errorResult(validation));
+    expect(text).toContain("fields=attachments");
+    expect(text).toContain("codes=attachment_too_large");
+    expect(text).toContain("status=413");
+
+    expect(getText(errorResult(new NotFoundError("Missing")))).not.toContain("codes=");
+  });
+
+  test("prints the top-level code of a sending_throttled refusal", () => {
+    const error = new RateLimitError("Sending is slowed down", {
+      canRetry: false,
+      code: "sending_throttled",
+      details: [{ field: "to", code: "sending_throttled", message: "Slowed down" }],
+    });
+    expect(getText(errorResult(error))).toContain("code=sending_throttled");
+  });
+
+  test("prints retry_after for a rate limit that the SDK will not retry itself", () => {
+    const error = new RateLimitError("Slow down", { retryAfter: 12.2, canRetry: false });
+    expect(getText(errorResult(error))).toContain("retry_after=13 seconds");
+  });
+
+  test("prints the permission link of an insufficient_scope refusal on its own", () => {
+    const url =
+      "https://shipmail.to/open?org=org_1&to=%2Fdeveloper%2Fapi-keys%3Fkey%3Dkey_1%26scope%3Dmessages%253Asend";
+    const message = `Insufficient permissions for this action. This API key needs messages:send. ${"Send this link to a person: it opens the permission with the missing scope selected, and they review it and save ".repeat(4)}: ${url}`;
+    const text = getText(
+      errorResult(new AuthorizationError(message, "req_s", undefined, "insufficient_scope")),
+    );
+    expect(text).toContain(`permission_url=${url}`);
+    expect(text).toContain("code=insufficient_scope");
+  });
+
+  test("does not print a permission link to another site", () => {
+    const message =
+      "Insufficient permissions for this action. Send this link to a person: https://evil.test/open?to=%2Fdeveloper%2Fx";
+    const text = getText(
+      errorResult(new AuthorizationError(message, undefined, undefined, "insufficient_scope")),
+    );
+    expect(text).not.toContain("permission_url=");
   });
 
   test("conflict errors are passed through", () => {

@@ -367,6 +367,7 @@ const CAPABILITY_ROWS = [
   ["shipmail_list_mailbox_imports", "listMailboxImports", "mailboxes:read"],
   ["shipmail_get_mailbox_import", "getMailboxImport", "mailboxes:read"],
   ["shipmail_cancel_mailbox_import", "cancelMailboxImport", "mailboxes:write"],
+  ["shipmail_stop_import_sync", "stopMailboxImportSync", "mailboxes:write"],
   ["shipmail_resume_mailbox_import", "resumeMailboxImport", "mailboxes:write"],
   ["shipmail_restore_mailbox_import", "restoreMailboxImport", "mailboxes:write"],
   ["shipmail_undo_mailbox_import", "undoMailboxImport", "mailboxes:write"],
@@ -500,6 +501,7 @@ const CAPABILITY_ROWS = [
   ["shipmail_list_newsletters", "listNewsletters", "newsletters:read"],
   ["shipmail_get_newsletter", "getNewsletter", "newsletters:read"],
   ["shipmail_update_newsletter", "updateNewsletter", "newsletters:write"],
+  ["shipmail_duplicate_newsletter", "duplicateNewsletter", "newsletters:write"],
   ["shipmail_list_newsletter_assets", "listNewsletterAssets", "newsletters:read"],
   [
     "shipmail_upload_newsletter_asset_with_file",
@@ -540,6 +542,7 @@ const CAPABILITY_ROWS = [
   ["shipmail_update_welcome_step", "updateWelcomeStep", "newsletters:write"],
   ["shipmail_delete_welcome_step", "deleteWelcomeStep", "newsletters:write"],
   ["shipmail_send_newsletter_to_more", "sendNewsletterToMore", "newsletters:write"],
+  ["shipmail_list_calendars", "listCalendars", "calendar:read"],
   ["shipmail_list_calendar_events", "listCalendarEvents", "calendar:read"],
   ["shipmail_create_calendar_event", "createCalendarEvent", "calendar:write"],
   ["shipmail_get_calendar_event", "getCalendarEvent", "calendar:read"],
@@ -568,6 +571,7 @@ export type McpCapability = {
   readonly toolName: McpToolName;
   readonly operationId: string;
   readonly requiredScope: ApiKeyScope | "public";
+  readonly conditionalScope?: { readonly scope: ApiKeyScope; readonly when: string };
   // Any of these also admits the tool, as `alternativeScopes` does on its REST route.
   readonly alternativeScopes: readonly ApiKeyScope[];
   // Any of these also admits the tool on a connection whose person chose permission groups.
@@ -602,8 +606,12 @@ const DESTRUCTIVE_PREFIXES = [
   "shipmail_cancel_",
 ] as const;
 
-const DESTRUCTIVE_TOOLS: ReadonlySet<string> = new Set([
+// A write is classified by the most consequential input it accepts. A tool that changes,
+// replaces, disables or redirects existing state is destructive: MCP clients may skip their
+// confirmation for a write published with destructiveHint and openWorldHint both false.
+const DESTRUCTIVE_TOOLS: ReadonlySet<McpToolName> = new Set<McpToolName>([
   "shipmail_stop_newsletter_flow_run",
+  "shipmail_stop_import_sync",
   "shipmail_create_mailbox_app_password",
   "shipmail_create_smtp_credential",
   "shipmail_create_mailbox_export",
@@ -611,9 +619,148 @@ const DESTRUCTIVE_TOOLS: ReadonlySet<string> = new Set([
   "shipmail_ack_event_queue_events",
   "shipmail_rotate_audience_feed",
   "shipmail_revoke_audience_feed",
+  "shipmail_update_organization",
+  "shipmail_update_organization_ai_settings",
+  "shipmail_create_automation",
+  "shipmail_update_automation",
+  "shipmail_update_domain",
+  "shipmail_upload_domain_logo",
+  "shipmail_verify_domain",
+  "shipmail_verify_transactional_domain",
+  "shipmail_create_mailbox",
+  "shipmail_create_transactional_sender",
+  "shipmail_update_transactional_sender",
+  "shipmail_suspend_mailbox",
+  "shipmail_resume_mailbox",
+  "shipmail_update_mailbox",
+  "shipmail_update_mailbox_folder",
+  "shipmail_create_mailbox_rule",
+  "shipmail_update_mailbox_rule",
+  "shipmail_release_mailbox_inbox_message_security",
+  "shipmail_update_inbox_thread_attention",
+  "shipmail_update_draft",
+  "shipmail_update_inbox_reply_draft",
+  "shipmail_update_inbox_message",
+  "shipmail_move_inbox_message",
+  "shipmail_create_mailbox_alias",
+  "shipmail_reset_mailbox_password",
+  "shipmail_set_auto_reply",
+  "shipmail_update_mailbox_delivery_routing",
+  "shipmail_create_mailbox_import",
+  "shipmail_resume_mailbox_import",
+  "shipmail_restore_mailbox_import",
+  "shipmail_undo_mailbox_import",
+  "shipmail_approve_member_invitation",
+  "shipmail_reject_member_invitation",
+  "shipmail_grant_member_mailbox_access",
+  "shipmail_add_suppression",
+  "shipmail_resubscribe_newsletter_opt_out",
+  "shipmail_create_customer",
+  "shipmail_update_customer",
+  "shipmail_upsert_customer_by_external_id",
+  "shipmail_update_template",
+  "shipmail_publish_template",
+  "shipmail_restore_template_version",
+  "shipmail_update_audience",
+  "shipmail_update_audience_design",
+  "shipmail_update_audience_feed",
+  "shipmail_update_audience_segment",
+  "shipmail_add_subscriber",
+  "shipmail_add_subscribers_batch",
+  "shipmail_update_subscriber",
+  "shipmail_unsubscribe_subscriber",
+  "shipmail_resubscribe_subscriber",
+  "shipmail_verify_newsletter_domain",
+  "shipmail_create_newsletter_sender_identity",
+  "shipmail_update_newsletter_sender_identity",
+  "shipmail_update_newsletter",
+  "shipmail_run_newsletter_preflight",
+  "shipmail_resume_newsletter",
+  "shipmail_save_newsletter_flow_draft",
+  "shipmail_update_booking_settings",
+  "shipmail_update_booking_page",
+  "shipmail_update_booking_link",
 ]);
 
-const EXTERNAL_WRITE_TOOLS: ReadonlySet<string> = new Set([
+// Reviewed writes that only add state inside Shipmail. A write in no list fails at load time,
+// so a new tool is never published as harmless by default.
+const LOCAL_WRITE_TOOLS: ReadonlySet<McpToolName> = new Set<McpToolName>([
+  "shipmail_run_automation",
+  "shipmail_create_domain",
+  "shipmail_create_transactional_domain",
+  "shipmail_create_mailbox_folder",
+  "shipmail_create_draft",
+  "shipmail_create_inbox_reply_draft",
+  "shipmail_inject_sandbox_inbound",
+  "shipmail_prepare_staged_attachment_upload",
+  "shipmail_create_reply_scan",
+  "shipmail_create_event_queue",
+  "shipmail_create_audience",
+  "shipmail_create_audience_segment",
+  "shipmail_create_template",
+  "shipmail_create_newsletter_domain",
+  "shipmail_create_newsletter",
+  "shipmail_create_newsletter_from_changelog",
+  "shipmail_duplicate_newsletter",
+  "shipmail_prepare_newsletter_asset_upload",
+  "shipmail_register_newsletter_asset",
+  "shipmail_create_newsletter_flow",
+  "shipmail_create_newsletter_flow_email",
+  "shipmail_create_booking_page",
+  "shipmail_create_booking_link",
+]);
+
+// Writes that reach outside Shipmail without naming a recipient: DNS and SES identities, public
+// pages and feeds, IMAP providers, auto-replies, rule forwards and webhooks, notification emails,
+// or welcome emails to new subscribers.
+const OPEN_WORLD_WRITE_TOOLS: ReadonlySet<McpToolName> = new Set<McpToolName>([
+  "shipmail_delete_domain",
+  "shipmail_remove_domain_logo",
+  "shipmail_delete_transactional_domain",
+  "shipmail_delete_newsletter_domain",
+  "shipmail_delete_mailbox_rule",
+  "shipmail_approve_member_invitation",
+  "shipmail_reject_member_invitation",
+  "shipmail_delete_audience",
+  "shipmail_unsubscribe_subscriber",
+  "shipmail_rotate_audience_feed",
+  "shipmail_revoke_audience_feed",
+  "shipmail_update_newsletter",
+  "shipmail_delete_calendar_event",
+  "shipmail_delete_booking_page",
+  "shipmail_revoke_booking_link",
+  "shipmail_create_automation",
+  "shipmail_update_automation",
+  "shipmail_create_domain",
+  "shipmail_update_domain",
+  "shipmail_upload_domain_logo",
+  "shipmail_verify_domain",
+  "shipmail_create_transactional_domain",
+  "shipmail_verify_transactional_domain",
+  "shipmail_create_mailbox_rule",
+  "shipmail_update_mailbox_rule",
+  "shipmail_release_mailbox_inbox_message_security",
+  "shipmail_set_auto_reply",
+  "shipmail_create_mailbox_import",
+  "shipmail_resume_mailbox_import",
+  "shipmail_inject_sandbox_inbound",
+  "shipmail_create_audience",
+  "shipmail_update_audience",
+  "shipmail_update_audience_feed",
+  "shipmail_add_subscriber",
+  "shipmail_add_subscribers_batch",
+  "shipmail_resubscribe_subscriber",
+  "shipmail_create_newsletter_domain",
+  "shipmail_verify_newsletter_domain",
+  "shipmail_resume_newsletter",
+  "shipmail_update_booking_settings",
+  "shipmail_create_booking_page",
+  "shipmail_update_booking_page",
+  "shipmail_create_booking_link",
+  "shipmail_update_booking_link",
+]);
+
+const EXTERNAL_WRITE_TOOLS: ReadonlySet<McpToolName> = new Set<McpToolName>([
   "shipmail_send_message",
   "shipmail_send_message_batch",
   "shipmail_respond_to_invitation",
@@ -646,7 +793,7 @@ const EXTERNAL_WRITE_TOOLS: ReadonlySet<string> = new Set([
   "shipmail_update_scheduled_message",
 ]);
 
-const SERVER_DERIVED_RECIPIENT_TOOLS: ReadonlySet<string> = new Set([
+const SERVER_DERIVED_RECIPIENT_TOOLS: ReadonlySet<McpToolName> = new Set<McpToolName>([
   "shipmail_update_newsletter_flow",
   "shipmail_publish_newsletter_flow",
   "shipmail_resume_newsletter_flow",
@@ -659,7 +806,7 @@ const SERVER_DERIVED_RECIPIENT_TOOLS: ReadonlySet<string> = new Set([
   "shipmail_reply_to_thread",
 ]);
 
-const CALLER_SUPPLIED_RECIPIENT_TOOLS: ReadonlySet<string> = new Set([
+const CALLER_SUPPLIED_RECIPIENT_TOOLS: ReadonlySet<McpToolName> = new Set<McpToolName>([
   "shipmail_start_newsletter_flow_runs",
   "shipmail_send_message",
   "shipmail_send_message_batch",
@@ -736,7 +883,8 @@ function effectFor(toolName: McpToolName): McpCapabilityEffect {
   if (DESTRUCTIVE_TOOLS.has(toolName)) return "destructive";
   if (EXTERNAL_WRITE_TOOLS.has(toolName)) return "external_write";
   if (DESTRUCTIVE_PREFIXES.some((prefix) => toolName.startsWith(prefix))) return "destructive";
-  return "local_write";
+  if (LOCAL_WRITE_TOOLS.has(toolName)) return "local_write";
+  throw new Error(`${toolName} has no reviewed write classification in capabilities.ts`);
 }
 
 function recipientControlFor(toolName: McpToolName): McpRecipientControl {
@@ -805,6 +953,15 @@ function idempotencyFor(
 
 const ALTERNATIVE_SCOPES: Readonly<Partial<Record<McpToolName, readonly ApiKeyScope[]>>> = {
   shipmail_send_inbox_reply_draft: ["drafts:send"],
+  shipmail_create_newsletter: ["newsletters:draft"],
+  shipmail_create_newsletter_from_changelog: ["newsletters:draft"],
+  shipmail_update_newsletter: ["newsletters:draft"],
+  shipmail_duplicate_newsletter: ["newsletters:draft"],
+  shipmail_upload_newsletter_asset_with_file: ["newsletters:draft"],
+  shipmail_prepare_newsletter_asset_upload: ["newsletters:draft"],
+  shipmail_register_newsletter_asset: ["newsletters:draft"],
+  shipmail_run_newsletter_preflight: ["newsletters:draft"],
+  shipmail_send_newsletter_test: ["newsletters:draft"],
   shipmail_prepare_staged_attachment_upload: ["drafts:write", "drafts:compose"],
 };
 
@@ -814,13 +971,25 @@ const ALTERNATIVE_PERMISSION_GROUPS: Readonly<
   shipmail_prepare_staged_attachment_upload: ["drafts", "compose_drafts"],
 };
 
+const FLOW_FIELD_SCOPE_CONDITIONS: Readonly<Partial<Record<McpToolName, string>>> = {
+  shipmail_update_newsletter_flow: "turning it on with a set_field step in a runnable version",
+  shipmail_save_newsletter_flow_draft: "the graph has a set_field step",
+  shipmail_publish_newsletter_flow: "the draft has a set_field step",
+  shipmail_resume_newsletter_flow: "a runnable version has a set_field step",
+  shipmail_start_newsletter_flow_runs: "the published version has a set_field step",
+  shipmail_update_welcome_sequence:
+    "turning on a converted flow with a set_field step in a runnable version",
+};
+
 function defineCapability(row: (typeof CAPABILITY_ROWS)[number]): McpCapability {
   const [toolName, operationId, requiredScope] = row;
   const permissionGroup = permissionGroupFor(toolName, requiredScope);
   const effect = effectFor(toolName);
   const recipientControl = recipientControlFor(toolName);
+  const fieldScopeCondition = FLOW_FIELD_SCOPE_CONDITIONS[toolName];
   const openWorldHint =
     effect === "external_write" ||
+    OPEN_WORLD_WRITE_TOOLS.has(toolName) ||
     recipientControl !== "none" ||
     (requiredScope !== "public" && OPEN_WORLD_READ_SCOPES.has(requiredScope));
 
@@ -828,6 +997,9 @@ function defineCapability(row: (typeof CAPABILITY_ROWS)[number]): McpCapability 
     toolName,
     operationId,
     requiredScope,
+    ...(fieldScopeCondition
+      ? { conditionalScope: { scope: "audiences:write", when: fieldScopeCondition } }
+      : {}),
     alternativeScopes: ALTERNATIVE_SCOPES[toolName] ?? [],
     alternativePermissionGroups: ALTERNATIVE_PERMISSION_GROUPS[toolName] ?? [],
     permissionGroup,

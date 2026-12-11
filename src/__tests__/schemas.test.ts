@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 
 import {
+  addSubscriberInputSchema,
   audienceFeedSchema,
   automationSchema,
   bookingPageSchema,
@@ -30,10 +31,12 @@ import {
   messageSchema,
   moveInboxMessageInputSchema,
   newsletterDomainSchema,
+  newsletterFlowGraphSchema,
   newsletterRecipientSchema,
   newsletterSchema,
   paginationInputSchema,
   removeSuppressionInputSchema,
+  replyToMessageInputSchema,
   resetPasswordInputSchema,
   scheduledMessageSchema,
   scheduleNewsletterInputSchema,
@@ -54,6 +57,7 @@ import {
   updateMailboxInputSchema,
   updateMailboxRuleInputSchema,
   updateNewsletterInputSchema,
+  updateScheduledMessageInputSchema,
   updateWebhookInputSchema,
   webhookSchema,
 } from "../schemas.js";
@@ -652,6 +656,17 @@ describe("mailbox rule schemas", () => {
         actions: [{ type: "forward", forwarding_id: "owner@example.com" }],
       }),
     ).toThrow();
+  });
+
+  test("accepts assign actions with a member ID", () => {
+    const action = { type: "assign", member_id: "mem_agent" } as const;
+    const parsed = createMailboxRuleInputSchema.parse({
+      id: "mbx_123",
+      name: "Assign attachments",
+      conditions: [{ type: "has_attachment" }],
+      actions: [action],
+    });
+    expect(parsed.actions).toEqual([action]);
   });
 
   test("accepts one of each action type in a rule", () => {
@@ -1669,6 +1684,7 @@ describe("newsletter schemas", () => {
         view_in_browser: false,
         feed_entry_url: null,
         styling_mode: "styled",
+        topics: [],
         track_engagement: true,
         add_utm_tags: false,
         opened_count: 12,
@@ -2040,6 +2056,28 @@ describe("scheduledMessageSchema", () => {
     last_error: null,
   } as const;
 
+  test("accepts the cancellation field in send, reply and update inputs and scheduled output", () => {
+    const schedule = { scheduled_at: scheduled.scheduled_at, cancel_if_replied: true };
+    const envelope = { to: ["you@example.com"], text: "Follow-up", ...schedule };
+    expect(
+      sendMessageInputSchema.parse({ mailbox_id: "mbx_123", subject: "Follow-up", ...envelope }),
+    ).toMatchObject(schedule);
+    expect(replyToMessageInputSchema.parse({ id: "msg_123", ...envelope })).toMatchObject(schedule);
+    expect(
+      updateScheduledMessageInputSchema.parse({ id: "msg_123", cancel_if_replied: false }),
+    ).toMatchObject({ cancel_if_replied: false });
+    expect(
+      updateScheduledMessageInputSchema.safeParse({ id: "msg_123", cancel_if_replied: "true" })
+        .success,
+    ).toBe(false);
+    const cancelled = {
+      status: "cancelled",
+      cancel_if_replied: true,
+      cancel_reason: "recipient_replied",
+    };
+    expect(scheduledMessageSchema.parse({ ...scheduled, ...cancelled })).toMatchObject(cancelled);
+  });
+
   test("reads a settling message, and one from a server without the status", () => {
     expect(scheduledMessageSchema.parse({ ...scheduled, status: "settling" }).status).toBe(
       "settling",
@@ -2072,6 +2110,30 @@ describe("updateInboxThreadAttentionInputSchema", () => {
         done: true,
         expected_version: 2,
         assigned_member_id: "mem_1",
+      }).success,
+    ).toBe(false);
+  });
+});
+
+describe("signup sources", () => {
+  test("accept what REST accepts: trimmed and lowercased before the slug check", () => {
+    const added = addSubscriberInputSchema.parse({
+      audience_id: "aud_1",
+      email_address: "reader@example.com",
+      signup_source: " Checklist ",
+    });
+    expect(added.signup_source).toBe("checklist");
+    const graph = newsletterFlowGraphSchema.parse({
+      trigger: { kind: "subscribed", source: " Course " },
+      first: null,
+      steps: {},
+    });
+    expect(graph.trigger).toEqual({ kind: "subscribed", source: "course" });
+    expect(
+      addSubscriberInputSchema.safeParse({
+        audience_id: "aud_1",
+        email_address: "reader@example.com",
+        signup_source: "two words",
       }).success,
     ).toBe(false);
   });

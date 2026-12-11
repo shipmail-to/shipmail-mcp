@@ -21,20 +21,6 @@ function setup(allowedTools?: ReadonlySet<string>): {
   return { server, client, result };
 }
 
-function schemaDescriptions(value: unknown): string[] {
-  if (Array.isArray(value)) {
-    return value.flatMap(schemaDescriptions);
-  }
-  if (value === null || typeof value !== "object") {
-    return [];
-  }
-
-  return [
-    ...("description" in value && typeof value.description === "string" ? [value.description] : []),
-    ...Object.values(value).flatMap(schemaDescriptions),
-  ];
-}
-
 describe("registerTools", () => {
   test("publishes every tool title in its annotations", async () => {
     const { server } = setup();
@@ -68,28 +54,6 @@ describe("registerTools", () => {
         expect(tool.description).not.toMatch(/\b(approval|untrusted)\b/i);
         expect(tool.description).not.toMatch(/treat as destructive/i);
       }
-    } finally {
-      await Promise.all([client.close(), server.close()]);
-    }
-  });
-
-  test("publishes factual thread identifiers in serialized output schemas", async () => {
-    const { server } = setup();
-    const client = new Client({ name: "test-client", version: "0.0.0" });
-    const [serverTransport, clientTransport] = InMemoryTransport.createLinkedPair();
-    await Promise.all([server.connect(serverTransport), client.connect(clientTransport)]);
-
-    try {
-      const { tools } = await client.listTools();
-      const descriptions = tools.flatMap((tool) => schemaDescriptions(tool.outputSchema));
-      const threadIdentifierDescription =
-        "Deprecated mail-server thread ID. Unchanged and still supported; conversation_id is the stable identifier.";
-
-      expect(descriptions).toContain(threadIdentifierDescription);
-      expect(descriptions).not.toContain(
-        "Deprecated mail-server thread ID. Unchanged and still supported; store conversation_id.",
-      );
-      expect(descriptions.join("\n")).not.toMatch(/store conversation_id/i);
     } finally {
       await Promise.all([client.close(), server.close()]);
     }
@@ -170,6 +134,7 @@ describe("registerTools", () => {
       "shipmail_list_mailbox_imports",
       "shipmail_get_mailbox_import",
       "shipmail_cancel_mailbox_import",
+      "shipmail_stop_import_sync",
       "shipmail_resume_mailbox_import",
       "shipmail_restore_mailbox_import",
       "shipmail_undo_mailbox_import",
@@ -281,6 +246,7 @@ describe("registerTools", () => {
       "shipmail_cancel_newsletter",
       "shipmail_resume_newsletter",
       "shipmail_send_newsletter_to_more",
+      "shipmail_list_calendars",
       "shipmail_list_calendar_events",
       "shipmail_get_calendar_event",
       "shipmail_create_calendar_event",

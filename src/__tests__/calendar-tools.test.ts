@@ -44,6 +44,7 @@ function eventPayload(overrides: Record<string, unknown> = {}) {
     attendees: [{ email: "guest@example.com", name: "Guest", status: "needs-action" }],
     created_at: null,
     updated_at: null,
+    read_only: false,
     ...overrides,
   };
 }
@@ -259,6 +260,70 @@ describe("calendar + booking MCP tools", () => {
     });
     expect(result.isError).toBe(true);
     expect(captured).toEqual([]);
+  });
+
+  test("list_calendars returns mailbox and subscribed calendars", async () => {
+    const client = await buildPair(() => ({
+      data: [
+        {
+          object: "calendar",
+          id: "b",
+          kind: "mailbox",
+          mailbox: ADDRESS,
+          name: "Calendar",
+          color: null,
+          is_default: true,
+          read_only: false,
+        },
+        {
+          object: "calendar",
+          id: "xcal_0000000000000000000000aa",
+          kind: "subscription",
+          mailbox: ADDRESS,
+          name: "Family",
+          color: "teal",
+          is_default: false,
+          read_only: true,
+          blocks_time: true,
+          shows_titles: false,
+          status: "active",
+          events_ready: true,
+          last_synced_at: null,
+          sync_failing: false,
+        },
+      ],
+    }));
+    const result = await client.callTool({
+      name: "shipmail_list_calendars",
+      arguments: { mailbox: ADDRESS },
+    });
+    expect(result.isError).toBeFalsy();
+    const url = new URL(captured[0]?.url ?? "");
+    expect(url.pathname).toBe("/api/v1/calendar/calendars");
+    expect(url.searchParams.get("mailbox")).toBe(ADDRESS);
+    const sc = result.structuredContent as { data?: { kind: string; read_only: boolean }[] };
+    expect(sc.data?.map((calendar) => [calendar.kind, calendar.read_only])).toEqual([
+      ["mailbox", false],
+      ["subscription", true],
+    ]);
+  });
+
+  test("get_calendar_event returns a read-only subscribed event", async () => {
+    const client = await buildPair(() =>
+      eventPayload({
+        id: "xevt_abc",
+        calendar_id: "xcal_0000000000000000000000aa",
+        uid: null,
+        read_only: true,
+      }),
+    );
+    const result = await client.callTool({
+      name: "shipmail_get_calendar_event",
+      arguments: { id: "xevt_abc", mailbox: ADDRESS },
+    });
+    expect(result.isError).toBeFalsy();
+    const sc = result.structuredContent as { event?: { read_only?: boolean } };
+    expect(sc.event?.read_only).toBe(true);
   });
 
   test("get_calendar_event forwards the mailbox query param", async () => {

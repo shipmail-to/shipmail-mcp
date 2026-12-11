@@ -144,6 +144,7 @@ export function registerResources(
             _meta: {
               ui: {
                 prefersBorder: true,
+                domain: componentConnectDomain,
                 csp: {
                   connectDomains: [
                     componentConnectDomain,
@@ -156,6 +157,7 @@ export function registerResources(
               "openai/widgetDescription":
                 "A Shipmail review card that securely uploads the selected file and sends or schedules the message only after the user presses the action button.",
               "openai/widgetPrefersBorder": true,
+              "openai/widgetDomain": componentConnectDomain,
               "openai/widgetCSP": {
                 connect_domains: [
                   componentConnectDomain,
@@ -189,6 +191,7 @@ export function registerResources(
             _meta: {
               ui: {
                 prefersBorder: true,
+                domain: componentConnectDomain,
                 csp: {
                   connectDomains: [
                     componentConnectDomain,
@@ -202,6 +205,7 @@ export function registerResources(
               "openai/widgetDescription":
                 "A Shipmail review card that securely uploads the selected image or video only after the user presses the action button.",
               "openai/widgetPrefersBorder": true,
+              "openai/widgetDomain": componentConnectDomain,
               "openai/widgetCSP": {
                 connect_domains: [
                   componentConnectDomain,

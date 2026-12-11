@@ -184,10 +184,12 @@ describe("MCP resources", () => {
     expect(content?._meta).toMatchObject({
       ui: {
         prefersBorder: true,
+        domain: "https://shipmail.to",
         csp: {
           connectDomains: expect.arrayContaining(["https://*.r2.cloudflarestorage.com"]),
         },
       },
+      "openai/widgetDomain": "https://shipmail.to",
       "openai/widgetCSP": {
         connect_domains: expect.arrayContaining(["https://*.r2.cloudflarestorage.com"]),
       },

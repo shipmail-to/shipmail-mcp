@@ -71,8 +71,7 @@ describe("built MCP server tools/list", () => {
         for (const key of REQUIRED_INPUT_KEYS[toolName]) {
           expect(properties).toHaveProperty(key);
         }
-        expect(tool.outputSchema).toBeDefined();
-        expect(tool.outputSchema?.type).toBe("object");
+        expect(tool.outputSchema).toBeUndefined();
       }
 
       expect(byName.has("shipmail_get_mailbox_rules")).toBe(false);

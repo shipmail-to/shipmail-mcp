@@ -8,6 +8,8 @@ export type McpConfig = {
   readonly baseUrl: string | undefined;
   // Extra headers on every API request of the primary key. The hosted endpoint uses them.
   readonly requestHeaders?: Readonly<Record<string, string>> | undefined;
+  // The origin users reach, when API calls go to a private one. The widgets' app domain and CSP use it.
+  readonly publicOrigin?: string | undefined;
 };
 
 export const HELP_TEXT = `shipmail-mcp

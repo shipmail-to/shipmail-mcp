@@ -27,6 +27,16 @@ function capabilitiesResponse(
       default_timezone: null,
       ai: { models_enabled: true, automatic_send_enabled: false },
     },
+    limits: {
+      mailboxes: { used: 0, limit: null },
+      monthly_sends: { used: 0, limit: null, resets_at: "2027-01-01T00:00:00.000Z" },
+      daily_recipients: {
+        used: 0,
+        limit: null,
+        resets_at: "2026-12-08T00:00:00.000Z",
+        throttled: false,
+      },
+    },
   };
 }
 

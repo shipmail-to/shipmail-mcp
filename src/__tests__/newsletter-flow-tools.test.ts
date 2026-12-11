@@ -22,7 +22,8 @@ test("newsletter flow tools publish versions and return per-subscriber run resul
         then: "stp_000000000004",
       },
       stp_000000000003: { kind: "exit" },
-      stp_000000000004: { kind: "wait", minutes: 60, from: "last_email", next: null },
+      stp_000000000004: { kind: "wait", minutes: 60, from: "last_email", next: "stp_000000000005" },
+      stp_000000000005: { kind: "set_field", key: "plan", value: null, next: null },
     },
   };
   const version = {
@@ -53,7 +54,10 @@ test("newsletter flow tools publish versions and return per-subscriber run resul
   registerTools(
     server,
     api,
-    getAllowedMcpToolNames(["newsletters:read", "newsletters:write"], "hostedOAuth"),
+    getAllowedMcpToolNames(
+      ["newsletters:read", "newsletters:write", "audiences:write"],
+      "hostedOAuth",
+    ),
     [
       { id: "org_first", name: "First" },
       { id: "org_second", name: "Second" },
@@ -72,6 +76,18 @@ test("newsletter flow tools publish versions and return per-subscriber run resul
       catalog.find(({ name }) => name === "shipmail_save_newsletter_flow_draft")?.inputSchema
         .properties,
     ).toHaveProperty("organization_id");
+    for (const name of [
+      "shipmail_save_newsletter_flow_draft",
+      "shipmail_publish_newsletter_flow",
+      "shipmail_resume_newsletter_flow",
+      "shipmail_start_newsletter_flow_runs",
+      "shipmail_update_newsletter_flow",
+      "shipmail_update_welcome_sequence",
+    ]) {
+      expect(catalog.find((tool) => tool.name === name)?.description).toContain(
+        "Also requires audiences:write",
+      );
+    }
     const draft = await client.callTool({
       name: "shipmail_save_newsletter_flow_draft",
       arguments: { id: "nwsflow_1", revision: 1, graph },
@@ -134,4 +150,7 @@ test("newsletter flow write tools require newsletters:write", () => {
   expect(allowed.has("shipmail_list_newsletter_flows")).toBe(true);
   expect(allowed.has("shipmail_publish_newsletter_flow")).toBe(false);
   expect(allowed.has("shipmail_start_newsletter_flow_runs")).toBe(false);
+  const newsletterWriter = getAllowedMcpToolNames(["newsletters:write"], "hostedOAuth");
+  expect(newsletterWriter.has("shipmail_save_newsletter_flow_draft")).toBe(true);
+  expect(newsletterWriter.has("shipmail_start_newsletter_flow_runs")).toBe(true);
 });

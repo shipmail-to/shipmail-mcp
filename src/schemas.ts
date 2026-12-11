@@ -120,11 +120,11 @@ const NEWSLETTER_DOMAIN_RECORD_STATUSES = ["pending", "verified", "failed"] as c
 const NEWSLETTER_ARCHIVE_VISIBILITIES = ["private", "public"] as const;
 const NEWSLETTER_PUBLISH_TARGETS = ["email_and_website", "email", "website"] as const;
 const NEWSLETTER_PUBLISH_TARGET_DESCRIPTION =
-  "Where the newsletter goes. email_and_website (default) sends it, and lists it on the audience's newsletter website and feed when archive_visibility is public. email is never listed on the website or feed. website is published on the website and feed when scheduled, without any email; the audience needs its website or its feed on.";
+  "email_and_website (default): email, plus website and feed when archive_visibility is public. email: never listed. website: website and feed only; the audience needs its website or its feed on.";
 const NEWSLETTER_ARCHIVE_VISIBILITY_DESCRIPTION =
-  "public lists an email_and_website issue on the audience's newsletter website and in its Atom feed. Defaults to private on create. A website issue is always listed and an email issue never is.";
+  "public lists an email_and_website issue on the website and feed. Defaults to private. A website issue is always listed.";
 const NEWSLETTER_VIEW_IN_BROWSER_DESCRIPTION =
-  "Whether the email carries a View in browser link to the issue's own page. Anyone with the link can open that page. Omitted on create, it is true for a public email_and_website issue and false otherwise; omitted on update, it keeps the current value unless archive_visibility changes in the same call.";
+  "A link to the issue's public page. Default: true only for a public email_and_website issue; on update, kept unless archive_visibility changes.";
 const NEWSLETTER_STYLING_MODES = ["styled", "plain"] as const;
 const NEWSLETTER_PREFLIGHT_STATUSES = ["not_run", "passed", "warning", "failed"] as const;
 const NEWSLETTER_PREFLIGHT_ITEM_STATUSES = ["pass", "warn", "fail"] as const;
@@ -218,10 +218,11 @@ const noControlString = (max: number, fieldName: string) =>
       message: `${fieldName} must not contain control characters.`,
     });
 
-export const idSchema = z
-  .string()
-  .regex(ID_REGEX, "ID must be 1-100 characters of [A-Za-z0-9_-].")
-  .describe("Shipmail resource ID.");
+export const idSchema = z.string().regex(ID_REGEX, "ID must be 1-100 characters of [A-Za-z0-9_-].");
+
+const inboxMessageIdSchema = noControlString(256, "message_id")
+  .min(1)
+  .describe("JMAP inbox message ID, not a msg_ ID.");
 
 const calendarIdInputSchema = z
   .string()
@@ -238,14 +239,12 @@ const calendarEventIdInputSchema = z
   .max(256)
   .refine((value) => NO_CONTROL_CHARS.test(value), {
     message: "Calendar event ID must not contain control characters.",
-  })
-  .describe("Opaque calendar event ID.");
+  });
 
 export const idempotencyKeySchema = z
   .string()
   .regex(IDEMPOTENCY_REGEX, "Idempotency key must be 1-255 printable ASCII characters.")
-  .optional()
-  .describe("Optional idempotency key. If omitted, the MCP server generates one for POST tools.");
+  .optional();
 
 export const domainNameSchema = z
   .string()
@@ -258,9 +257,8 @@ export const paginationInputSchema = z.object({
     .string()
     .max(8_192, "Cursor must not exceed 8192 characters.")
     .regex(CURSOR_REGEX, "Cursor must contain only [A-Za-z0-9_\\-=.+/].")
-    .optional()
-    .describe("Pagination cursor returned by the previous call."),
-  limit: z.number().int().min(1).max(100).default(25).describe("Maximum results to return."),
+    .optional(),
+  limit: z.number().int().min(1).max(100).default(25),
 });
 
 export const paginationSchema = z.object({
@@ -586,15 +584,14 @@ export const mailboxRuleActionSchema = z.union([
   }),
   z.object({ type: z.enum(["mark_read", "star"] as const) }),
   z.object({ type: z.literal("send_webhook") }).strict(),
+  z.object({ type: z.literal("assign"), member_id: z.string().trim().min(1).max(256) }).strict(),
   z
     .object({
       type: z.literal("forward"),
       forwarding_id: z
         .string()
         .regex(/^fwd_[0-9a-z]{24}$/, "Use a forwarding ID from shipmail_list_mailbox_forwarding.")
-        .describe(
-          "Forwarding destination of this mailbox, from shipmail_list_mailbox_forwarding. A pending destination receives nothing until it is confirmed.",
-        ),
+        .describe("From shipmail_list_mailbox_forwarding. A pending one gets nothing."),
     })
     .strict(),
 ]);
@@ -873,11 +870,8 @@ const attentionWindowInputShape = {
   after: z.iso
     .datetime({ offset: true })
     .optional()
-    .describe("Inclusive. Compares attention_since, or the last message time when it is null."),
-  before: z.iso
-    .datetime({ offset: true })
-    .optional()
-    .describe("Exclusive. Compares the same time."),
+    .describe("Inclusive, on attention_since or else the last message time."),
+  before: z.iso.datetime({ offset: true }).optional().describe("Exclusive."),
 };
 
 function afterPrecedesBefore(value: {
@@ -1190,7 +1184,7 @@ const folderNameSchema = z
           normalized.length > 0 &&
           !name.includes("/") &&
           !name.includes("\\") &&
-          !(SYSTEM_FOLDER_NAMES as readonly string[]).includes(normalized)
+          !SYSTEM_FOLDER_NAMES.some((systemName) => systemName === normalized)
         );
       }, "Invalid or reserved folder name."),
   );
@@ -1360,6 +1354,7 @@ export const messageSchema = z.object({
     .nullable()
     .describe("Inbox rule evaluation recorded for this tracked message at delivery."),
   scheduled_at: z.string().nullable(),
+  cancel_if_replied: z.boolean().optional(),
   created_at: z.string(),
   updated_at: z.string(),
 });
@@ -1396,7 +1391,9 @@ export const scheduledMessageSchema = z.object({
   id: z.string(),
   scheduled_message_id: z.string(),
   // Optional so this package keeps working against a server that predates the field.
-  status: z.enum(["scheduled", "settling"] as const).optional(),
+  status: z.enum(["scheduled", "settling", "cancelled"] as const).optional(),
+  cancel_if_replied: z.boolean().optional(),
+  cancel_reason: z.literal("recipient_replied").nullable().optional(),
   kind: z.enum(["scheduled", "undo"] as const),
   mailbox_id: z.string(),
   mailbox_address: z.string(),
@@ -1904,6 +1901,27 @@ export const statusOutputSchema = z.object({
     .describe(
       "The credential's scopes and resource lists. A null list sets no limit of its own, but the other lists still apply: with legacy-intersection a mailbox must pass every list given, with union-v2 a mailbox in mailbox_ids or on a domain in domain_ids is enough.",
     ),
+  limits: z
+    .object({
+      mailboxes: z.object({ used: z.number(), limit: z.number().nullable() }),
+      monthly_sends: z.object({
+        used: z.number(),
+        limit: z.number().nullable(),
+        resets_at: z.string().describe("Start of the next UTC calendar month."),
+      }),
+      daily_recipients: z.object({
+        used: z.number(),
+        limit: z.number().nullable(),
+        resets_at: z.string().describe("Next 00:00 UTC."),
+        throttled: z
+          .boolean()
+          .describe("Sending is throttled; limit is already the halved, throttled limit."),
+      }),
+    })
+    .optional()
+    .describe(
+      "How much of the plan's mailbox, monthly send and daily recipient limits is used. A null limit means unlimited.",
+    ),
   // Present only when the connection covers more than one organization. Use an id here as
   // organization_id on other tools.
   organizations: z.array(z.object({ id: z.string(), name: z.string() })).optional(),
@@ -2078,7 +2096,7 @@ export const calendarInvitationResponseOutputSchema = z.object({
 });
 
 export const respondToInvitationInputSchema = z.object({
-  id: idSchema.describe("msg_ ID of a received message that carries a calendar invitation."),
+  id: idSchema.describe("msg_ ID of a received message with a calendar invitation."),
   response: z.enum(calendarInvitationResponseValues),
 });
 export const webhookOutputSchema = z.object({ webhook: webhookSchema });
@@ -2237,51 +2255,46 @@ export const createMailboxImportInputSchema = z.object({
       "gandi",
       "imap",
     ])
-    .describe("Source provider. Outlook imports require the dashboard's Microsoft sign-in."),
-  email: z.string().min(3).max(320).describe("Address of the source mailbox"),
-  password: z
-    .string()
-    .min(1)
-    .max(1024)
-    .describe("App password, device password, or IMAP password for the source mailbox"),
+    .describe("Outlook imports need the dashboard's Microsoft sign-in."),
+  email: z.string().min(3).max(320),
+  password: z.string().min(1).max(1024).describe("App, device or IMAP password."),
   host: z
     .string()
     .min(1)
     .max(253)
     .optional()
-    .describe(
-      "IMAP server. Required for 'imap' and 'mxroute'; optional Titan or OVHcloud server override.",
-    ),
+    .describe("Required for imap and mxroute; overrides Titan or OVHcloud."),
   port: z
     .number()
     .int()
     .min(1)
     .max(65535)
     .optional()
-    .describe("IMAP port. Used for custom IMAP, MXroute, Titan, and OVHcloud overrides."),
-  range: z
-    .enum(["all", "12m", "3m", "1m"])
+    .describe("For imap, mxroute, Titan and OVHcloud overrides."),
+  range: z.enum(["all", "12m", "3m", "1m"]).optional().describe("Defaults to all."),
+  include_spam: z.boolean().optional(),
+  include_trash: z.boolean().optional(),
+  keep_fetching: z
+    .boolean()
     .optional()
-    .describe("How far back to import. Defaults to all."),
-  include_spam: z.boolean().optional().describe("Also import the source spam folder"),
-  include_trash: z.boolean().optional().describe("Also import the source trash folder"),
+    .describe("Then copy new mail every 15 minutes until shipmail_stop_import_sync."),
 });
 
 export const importScopedInputSchema = z.object({
   id: idSchema,
-  import_id: z.string().min(1).describe("Import ID, starts with imp_"),
+  import_id: z.string().min(1),
 });
 
 export const restoreMailboxImportInputSchema = importScopedInputSchema.extend({
   file_ids: z
     .array(z.string().min(1))
     .max(20)
-    .describe("Staged replacement file IDs from createMailboxImportUpload."),
+    .describe("Replacement file IDs from createMailboxImportUpload."),
 });
 
 export const mailboxExportScopedInputSchema = z.object({
   id: idSchema.describe("Mailbox ID."),
-  export_id: idSchema.describe("Mailbox export ID, starts with mbexp_."),
+  export_id: idSchema,
 });
 
 const importCountsSchema = z.object({
@@ -2319,6 +2332,8 @@ export const importSchema = z.object({
     "running",
     "paused_throttle",
     "paused_quota",
+    "syncing",
+    "paused_auth",
     "completed",
     "failed",
     "cancelled",
@@ -2330,6 +2345,8 @@ export const importSchema = z.object({
   status_detail: z.string().nullable(),
   error: z.string().nullable(),
   resume_at: z.string().nullable(),
+  keep_fetching: z.boolean().optional(),
+  last_sync_at: z.string().nullable().optional(),
   counts: importCountsSchema,
   bytes: z.object({ total: z.number(), imported: z.number() }),
   created_at: z.string(),
@@ -2354,7 +2371,7 @@ export const importsOutputSchema = z.object({
   }),
 });
 export const createDomainInputSchema = z.object({
-  name: domainNameSchema.describe("Domain name to add to Shipmail."),
+  name: domainNameSchema,
   idempotency_key: idempotencyKeySchema,
 });
 export const updateDomainInputSchema = z.object({
@@ -2362,18 +2379,16 @@ export const updateDomainInputSchema = z.object({
   catch_all_mailbox_id: idSchema
     .nullable()
     .optional()
-    .describe(
-      "Active mailbox ID in the same organization to receive catch-all mail, or null to clear. The mailbox may use another domain.",
-    ),
+    .describe("Active mailbox in this organization, any domain. null clears it."),
   public_name: z.string().trim().max(80).nullable().optional(),
   idempotency_key: idempotencyKeySchema,
 });
 export const searchDomainsInputSchema = z.object({
-  keyword: noControlString(253, "keyword").min(1).describe("Keyword or domain name to search."),
+  keyword: noControlString(253, "keyword").min(1),
 });
 
 export const listMailboxesInputSchema = paginationInputSchema.extend({
-  domain_id: idSchema.optional().describe("Filter mailboxes by domain ID."),
+  domain_id: idSchema.optional(),
 });
 export const createMailboxInputSchema = z
   .object({
@@ -2411,15 +2426,11 @@ export const createMailboxInputSchema = z
 export const updateMailboxInputSchema = z
   .object({
     id: idSchema,
-    display_name: recipientNameSchema
-      .max(200)
-      .nullable()
-      .optional()
-      .describe("New display name, or null to clear."),
+    display_name: recipientNameSchema.max(200).nullable().optional().describe("null clears it."),
     agent_security_hold: z
       .boolean()
       .optional()
-      .describe("Hold flagged or unscannable message content from non-review API credentials."),
+      .describe("Hold flagged or unscannable content from non-review API credentials."),
     idempotency_key: idempotencyKeySchema,
   })
   .refine((value) => value.display_name !== undefined || value.agent_security_hold !== undefined, {
@@ -2437,53 +2448,44 @@ export const createMailboxAppPasswordInputSchema = z.object({
 });
 export const revokeMailboxAppPasswordInputSchema = z.object({
   id: idSchema.describe("Mailbox ID."),
-  app_password_id: idSchema.describe("App password ID."),
+  app_password_id: idSchema,
 });
 export const listSmtpCredentialsInputSchema = z.object({
   from: emailSchema
     .optional()
-    .describe("A transactional sender's address. Lists only its credentials."),
+    .describe("Transactional sender address. Lists only its credentials."),
 });
 export const createSmtpCredentialInputSchema = z.object({
-  from: emailSchema.describe("The address of one of the organization's transactional senders."),
-  name: noControlString(64, "name")
-    .trim()
-    .min(1)
-    .describe("A label, such as the app that uses it."),
+  from: emailSchema.describe("A transactional sender address of the organization."),
+  name: noControlString(64, "name").trim().min(1),
 });
 export const revokeSmtpCredentialInputSchema = z.object({
-  id: idSchema.describe("SMTP credential ID (smtpc_...)."),
+  id: idSchema,
 });
 const transactionalDomainIdSchema = z
   .string()
   .regex(
     /^txdom_[0-9a-z]{24}$/,
     "Transactional domain ID must look like txdom_ plus 24 characters.",
-  )
-  .describe("Transactional domain ID (txdom_...).");
+  );
 const transactionalSenderIdSchema = z
   .string()
   .regex(
     /^txbind_[0-9a-z]{24}$/,
     "Transactional sender ID must look like txbind_ plus 24 characters.",
-  )
-  .describe("Transactional sender ID (txbind_...).");
+  );
 const transactionalMailboxIdSchema = z
   .uuid("mailbox_id must be a mailbox UUID.")
-  .describe(
-    "The mailbox that receives replies. Its address becomes the sender's Reply-To on every send that sets none.",
-  );
+  .describe("Gets replies; its address is the Reply-To when a send sets none.");
 export const listTransactionalDomainsInputSchema = z.object({});
 export const createTransactionalDomainInputSchema = z.object({
-  root_domain: domainNameSchema.describe(
-    "A verified domain of the organization, such as example.com.",
-  ),
+  root_domain: domainNameSchema.describe("A verified domain of the organization."),
   subdomain: z
     .string()
     .trim()
     .toLowerCase()
     .regex(/^(?!-)[a-z0-9-]{1,63}(?<!-)$/, "subdomain must be one DNS label, such as mail.")
-    .describe("One DNS label: mail sends from mail.example.com."),
+    .describe("One DNS label, such as mail for mail.example.com."),
   idempotency_key: idempotencyKeySchema,
 });
 export const getTransactionalDomainInputSchema = z.object({ id: transactionalDomainIdSchema });
@@ -2492,12 +2494,10 @@ export const transactionalDomainByIdInputSchema = z.object({
   idempotency_key: idempotencyKeySchema,
 });
 export const listTransactionalSendersInputSchema = z.object({
-  domain_id: transactionalDomainIdSchema
-    .optional()
-    .describe("Lists only the senders on this transactional domain."),
+  domain_id: transactionalDomainIdSchema.optional().describe("Lists only this domain's senders."),
 });
 export const createTransactionalSenderInputSchema = z.object({
-  domain_id: transactionalDomainIdSchema.describe("A verified transactional domain (txdom_...)."),
+  domain_id: transactionalDomainIdSchema.describe("A verified transactional domain."),
   mailbox_id: transactionalMailboxIdSchema,
   local_part: z
     .string()
@@ -2507,11 +2507,11 @@ export const createTransactionalSenderInputSchema = z.object({
       /^(?!.*\.\.)[a-z0-9](?:[a-z0-9._+-]{0,62}[a-z0-9])?$/,
       "local_part must be the part before @, such as hello.",
     )
-    .describe("The part before @: hello sends from hello@mail.example.com."),
+    .describe("hello sends from hello@mail.example.com."),
   display_name: noControlString(100, "display_name")
     .trim()
     .min(1)
-    .describe("The sender name recipients see, such as Acme."),
+    .describe("Name recipients see, such as Acme."),
   idempotency_key: idempotencyKeySchema,
 });
 export const getTransactionalSenderInputSchema = z.object({ id: transactionalSenderIdSchema });
@@ -2533,13 +2533,8 @@ export const updateOrganizationAiSettingsInputSchema = z.object({
 export const updateTransactionalSenderInputSchema = z
   .object({
     id: transactionalSenderIdSchema,
-    state: z
-      .enum(["active", "disabled"] as const)
-      .optional()
-      .describe("disabled turns the sender off; active turns it back on."),
-    mailbox_id: transactionalMailboxIdSchema
-      .optional()
-      .describe("Move the sender to another reply mailbox."),
+    state: z.enum(["active", "disabled"] as const).optional(),
+    mailbox_id: transactionalMailboxIdSchema.optional(),
     refuse_disposable: z
       .boolean()
       .optional()
@@ -2555,16 +2550,14 @@ export const updateTransactionalSenderInputSchema = z
   );
 export const createMailboxFolderInputSchema = z.object({
   id: idSchema,
-  name: folderNameSchema.describe("Custom folder name to create."),
-  parent_id: folderIdSchema
-    .nullable()
-    .describe("Parent folder ID for a subfolder, or null to create a root folder."),
+  name: folderNameSchema,
+  parent_id: folderIdSchema.nullable().describe("null creates a root folder."),
   idempotency_key: idempotencyKeySchema,
 });
 export const updateMailboxFolderInputSchema = z.object({
   id: idSchema,
   folder_id: folderIdSchema,
-  name: folderNameSchema.describe("New custom folder name."),
+  name: folderNameSchema,
   idempotency_key: idempotencyKeySchema,
 });
 export const deleteMailboxFolderInputSchema = z.object({
@@ -2573,55 +2566,42 @@ export const deleteMailboxFolderInputSchema = z.object({
 });
 export const getMailboxRuleInputSchema = z.object({
   id: idSchema.describe("Mailbox ID."),
-  rule_id: z.uuid("Rule ID must be a UUID.").describe("Exact rule ID to fetch."),
+  rule_id: z.uuid("Rule ID must be a UUID."),
 });
 export const createMailboxRuleInputSchema = z.object({
   id: idSchema.describe("Mailbox ID."),
-  name: noControlString(120, "name").trim().min(1).describe("Unique rule name within the mailbox."),
+  name: noControlString(120, "name").trim().min(1).describe("Unique within the mailbox."),
   enabled: z.boolean().default(true),
   match_mode: z.enum(MAILBOX_RULE_MATCH_MODES).default("all"),
-  stop: z.boolean().default(false).describe("Stop evaluating later rules after this one matches."),
-  conditions: z
-    .array(mailboxRuleConditionSchema)
-    .min(1)
-    .max(10)
-    .describe(
-      "Sender, recipient, subject, attachment, List-Unsubscribe, and nested any/all groups accepted by Shipmail inbox rules.",
-    ),
+  stop: z.boolean().default(false).describe("Skip later rules after a match."),
+  conditions: z.array(mailboxRuleConditionSchema).min(1).max(10),
   actions: z
     .array(mailboxRuleActionSchema)
     .min(1)
     .max(5)
     .describe(
-      "move to a system role or custom folder_id from this mailbox, mark_read, star, send_webhook, or forward to a forwarding_id of this mailbox (at most one forward).",
+      "assign needs a member_id with mailbox access and applies once, to a new conversation.",
     ),
-  position: z
-    .number()
-    .int()
-    .min(0)
-    .optional()
-    .describe("Optional insert index. Defaults to the end of the rule list."),
+  position: z.number().int().min(0).optional().describe("Insert index. Defaults to the end."),
   idempotency_key: idempotencyKeySchema,
 });
 export const updateMailboxRuleInputSchema = z
   .object({
     id: idSchema.describe("Mailbox ID."),
-    rule_id: z.uuid("Rule ID must be a UUID.").describe("Existing exact rule ID to update."),
+    rule_id: z.uuid("Rule ID must be a UUID."),
     name: noControlString(120, "name").trim().min(1).optional(),
     enabled: z.boolean().optional(),
     match_mode: z.enum(MAILBOX_RULE_MATCH_MODES).optional(),
     stop: z.boolean().optional(),
     conditions: z.array(mailboxRuleConditionSchema).min(1).max(10).optional(),
     actions: z.array(mailboxRuleActionSchema).min(1).max(5).optional(),
-    position: z.number().int().min(0).optional().describe("New evaluation order."),
+    position: z.number().int().min(0).optional(),
     expected_position: z
       .number()
       .int()
       .min(0)
       .optional()
-      .describe(
-        "Optional optimistic check. Fail with conflict when the rule's current position differs.",
-      ),
+      .describe("Conflict when the rule's position differs."),
     idempotency_key: idempotencyKeySchema,
   })
   .refine(
@@ -2637,17 +2617,13 @@ export const updateMailboxRuleInputSchema = z
   );
 export const deleteMailboxRuleInputSchema = z.object({
   id: idSchema.describe("Mailbox ID."),
-  rule_id: z
-    .uuid("Rule ID must be a UUID.")
-    .describe("Exact rule ID to delete. Bulk delete is not supported."),
+  rule_id: z.uuid("Rule ID must be a UUID."),
   expected_position: z
     .number()
     .int()
     .min(0)
     .optional()
-    .describe(
-      "Optional optimistic check. Fail with conflict when the rule's current position differs.",
-    ),
+    .describe("Conflict when the rule's position differs."),
 });
 export const resetPasswordInputSchema = z.object({
   id: idSchema,
@@ -2668,14 +2644,12 @@ export const createMailboxForwardingInputSchema = z.object({
   rules_only: z
     .boolean()
     .optional()
-    .describe(
-      "Forward nothing by itself: only inbox rules with a forward action naming this destination send mail to it. Cannot be combined with sender or recipient.",
-    ),
+    .describe("Only inbox rule forward actions send here. Not with sender or recipient."),
   skip_automated: z
     .boolean()
     .optional()
     .describe(
-      "Keep bounces and automatic replies in the mailbox instead of forwarding them. Defaults to true for a new destination; omitted, an existing one keeps its setting. Repeat the call with only this value changed to update the destination in place without a new confirmation; a pending one keeps its confirmation link.",
+      "Keep bounces and auto-replies instead of forwarding. Default true when new; omitted keeps the setting. Changing only this needs no new confirmation.",
     ),
   idempotency_key: idempotencyKeySchema,
 });
@@ -2686,10 +2660,8 @@ export const createMailboxAliasInputSchema = z.object({
     .min(1)
     .max(64)
     .regex(/^[a-zA-Z0-9](?:[a-zA-Z0-9._-]*[a-zA-Z0-9])?$/)
-    .describe("The local part of the alias, such as sales."),
-  domain_id: idSchema
-    .optional()
-    .describe("A domain of the organization. Defaults to the mailbox's own domain."),
+    .describe("Local part, such as sales."),
+  domain_id: idSchema.optional().describe("Defaults to the mailbox's domain."),
   idempotency_key: idempotencyKeySchema,
 });
 export const deleteMailboxAliasInputSchema = z.object({
@@ -2758,15 +2730,12 @@ export const listMailboxInboxMessagesInputSchema = z
     folder_id: folderIdSchema.optional(),
     folder_role: z.enum(SYSTEM_FOLDER_NAMES).optional(),
     search_text: noControlString(500, "search_text").optional(),
-    from: noControlString(500, "from").optional().describe("Matches the From name or address."),
+    from: noControlString(500, "from").optional().describe("From name or address."),
     to: noControlString(500, "to")
       .optional()
-      .describe("Matches the To recipients by name or address. Cc and Bcc are not searched."),
-    subject: noControlString(500, "subject").optional().describe("Matches the subject."),
-    has_attachment: z
-      .boolean()
-      .optional()
-      .describe("true for messages with an attachment, false for messages without one."),
+      .describe("To name or address. Cc and Bcc are not searched."),
+    subject: noControlString(500, "subject").optional(),
+    has_attachment: z.boolean().optional(),
     cursor: z.string().optional(),
     after: z.iso.datetime({ offset: true }).optional(),
     before: z.iso.datetime({ offset: true }).optional(),
@@ -2776,9 +2745,7 @@ export const listMailboxInboxMessagesInputSchema = z
     unread: z
       .boolean()
       .optional()
-      .describe(
-        "true for messages without $seen (the same as not_keyword $seen), false for messages with it. In a per-person mailbox this is the team's read state, as in the mailbox unread counts.",
-      ),
+      .describe("true: no $seen. Per-person mailboxes use the team's read state."),
   })
   .refine((value) => !(value.folder_id && value.folder_role), {
     message: "Use either folder_id or folder_role, not both.",
@@ -2786,7 +2753,7 @@ export const listMailboxInboxMessagesInputSchema = z
 
 export const getMailboxInboxMessageInputSchema = z.object({
   id: idSchema.describe("Mailbox ID."),
-  message_id: noControlString(256, "message_id").min(1).describe("JMAP inbox message ID."),
+  message_id: inboxMessageIdSchema,
 });
 
 export const releaseMailboxInboxMessageSecurityInputSchema =
@@ -2798,15 +2765,13 @@ export const releaseMailboxInboxMessageSecurityInputSchema =
 
 export const readMailboxInboxAttachmentInputSchema = z.object({
   id: idSchema.describe("Mailbox ID."),
-  message_id: noControlString(256, "message_id").min(1).describe("JMAP inbox message ID."),
-  part_id: noControlString(256, "part_id")
-    .min(1)
-    .describe("Attachment part ID from the inbox message response."),
+  message_id: inboxMessageIdSchema,
+  part_id: noControlString(256, "part_id").min(1).describe("From the inbox message."),
 });
 
 export const readMailboxInboxMessageRawInputSchema = z.object({
   id: idSchema.describe("Mailbox ID."),
-  message_id: noControlString(256, "message_id").min(1).describe("JMAP inbox message ID."),
+  message_id: inboxMessageIdSchema,
 });
 
 export const listMailboxInboxThreadsInputSchema = z
@@ -2814,23 +2779,21 @@ export const listMailboxInboxThreadsInputSchema = z
     id: idSchema.describe("Mailbox ID."),
     attention_state: attentionStatesInputSchema
       .optional()
-      .describe("Defaults to needs_reply. If unread is true, defaults to all attention states."),
+      .describe("Defaults to needs_reply, or every state when unread is true."),
     unread: z
       .boolean()
       .optional()
       .describe(
-        "true for threads with at least one Inbox message without $seen, false for threads with none. In a per-person mailbox this is the team's read state, as in the mailbox unread counts.",
+        "true: has an unread Inbox message. Per-person mailboxes use the team's read state.",
       ),
     sort_by: z
       .enum(["attention_since", "last_message_at"] as const)
       .optional()
-      .describe(
-        "Defaults to attention_since. With a cursor, leave it out to keep the cursor's sort.",
-      ),
+      .describe("Defaults to attention_since; omit with a cursor."),
     order: z
       .enum(["asc", "desc"] as const)
       .optional()
-      .describe("Defaults to asc. With a cursor, leave it out to keep the cursor's order."),
+      .describe("Defaults to asc; omit with a cursor."),
     ...attentionWindowInputShape,
     cursor: z.string().optional(),
     limit: z.number().int().min(1).max(100).default(50),
@@ -2841,7 +2804,7 @@ export const getMailboxInboxThreadInputSchema = z.object({
   id: idSchema.describe("Mailbox ID."),
   thread_id: noControlString(256, "thread_id")
     .min(1)
-    .describe("Conversation ID (thd_...) or the mail server thread ID. Either resolves."),
+    .describe("Conversation ID or mail server thread ID."),
 });
 
 export const updateInboxThreadAttentionInputSchema = z
@@ -2854,15 +2817,13 @@ export const updateInboxThreadAttentionInputSchema = z
       .min(1)
       .nullable()
       .optional()
-      .describe(
-        "Member ID to assign the conversation to (the members list gives it), or null to unassign. The member needs access to the mailbox. Send it alone, without done, follow_up_at or expected_version.",
-      ),
+      .describe("From the members list, with mailbox access; null unassigns. Send it alone."),
     expected_version: z
       .number()
       .int()
       .min(1)
       .optional()
-      .describe("The thread's version. Required with done or follow_up_at."),
+      .describe("Required with done or follow_up_at."),
     idempotency_key: idempotencyKeySchema,
   })
   .refine(
@@ -2880,7 +2841,7 @@ export const updateInboxThreadAttentionInputSchema = z
 
 export const createInboxDraftInputSchema = z
   .object({
-    id: idSchema.describe("Mailbox ID whose Drafts folder receives the draft."),
+    id: idSchema.describe("Mailbox whose Drafts folder gets the draft."),
     to: z.array(recipientInputSchema).min(1).max(50),
     cc: z.array(recipientInputSchema).max(50).optional(),
     bcc: z.array(recipientInputSchema).max(50).optional(),
@@ -2891,7 +2852,7 @@ export const createInboxDraftInputSchema = z
       .array(z.string().regex(/^sat_[0-9a-z]+$/, "Invalid staged attachment ID."))
       .max(20)
       .optional()
-      .describe("Files uploaded with shipmail_prepare_staged_attachment_upload."),
+      .describe("From shipmail_prepare_staged_attachment_upload."),
     idempotency_key: idempotencyKeySchema,
   })
   .strict()
@@ -2917,26 +2878,24 @@ const draftAttachmentSelectionSchema = z
   )
   .max(20)
   .describe(
-    "Replaces the draft's files, in this order: { id } keeps a current file (ids from the latest draft read), { staged_attachment_id } adds an upload from shipmail_prepare_staged_attachment_upload. [] removes them all; leave it out to keep them. At most 20 files and 25 MB in total.",
+    "Replaces the files: { id } keeps one (ids from the latest draft read), { staged_attachment_id } adds an upload. [] removes all; omit keeps them. Max 25 MB.",
   );
 
 export const getInboxDraftInputSchema = z.object({
-  id: idSchema.describe("Mailbox ID that holds the draft."),
-  draft_id: noControlString(256, "draft_id").min(1).describe("The draft's id."),
+  id: idSchema.describe("Mailbox ID."),
+  draft_id: noControlString(256, "draft_id").min(1),
 });
 
 export const deleteInboxDraftInputSchema = z.object({
-  id: idSchema.describe("Mailbox ID that holds the draft."),
-  draft_id: noControlString(256, "draft_id").min(1).describe("The draft's id."),
+  id: idSchema.describe("Mailbox ID."),
+  draft_id: noControlString(256, "draft_id").min(1),
   idempotency_key: idempotencyKeySchema,
 });
 
 export const updateInboxDraftInputSchema = z
   .object({
-    id: idSchema.describe("Mailbox ID that holds the draft."),
-    draft_id: noControlString(256, "draft_id")
-      .min(1)
-      .describe("The draft's id, returned when it was saved."),
+    id: idSchema.describe("Mailbox ID."),
+    draft_id: noControlString(256, "draft_id").min(1),
     to: z.array(recipientInputSchema).min(1).max(50).optional(),
     cc: z.array(recipientInputSchema).max(50).optional(),
     bcc: z.array(recipientInputSchema).max(50).optional(),
@@ -2965,15 +2924,13 @@ export const createInboxReplyDraftInputSchema = z
     quote_history: z
       .boolean()
       .default(false)
-      .describe(
-        "true quotes the earlier message below your text when the draft is sent, like a reply from the Shipmail inbox. The stored draft keeps only your text.",
-      ),
+      .describe("true quotes the earlier message below your text when sent."),
     expected_version: z.number().int().min(1),
     staged_attachment_ids: z
       .array(z.string().regex(/^sat_[0-9a-z]+$/, "Invalid staged attachment ID."))
       .max(20)
       .optional()
-      .describe("Files uploaded with shipmail_prepare_staged_attachment_upload."),
+      .describe("From shipmail_prepare_staged_attachment_upload."),
     idempotency_key: idempotencyKeySchema,
   })
   .refine((value) => Boolean(value.text || value.html), {
@@ -3002,9 +2959,7 @@ export const updateInboxReplyDraftInputSchema = z
     quote_history: z
       .boolean()
       .optional()
-      .describe(
-        "Turn the quote of the earlier message on or off. A change makes an earlier content_sha256 stale.",
-      ),
+      .describe("A change makes an earlier content_sha256 stale."),
     idempotency_key: idempotencyKeySchema,
   })
   .strict()
@@ -3026,7 +2981,7 @@ export const deleteInboxReplyDraftInputSchema = z.object({
 const archiveAfterReplySchema = z
   .boolean()
   .optional()
-  .describe("Archive the conversation after confirmed submission. Requires messages:write.");
+  .describe("Archive the conversation once sent. Needs messages:write.");
 
 export const sendInboxReplyDraftInputSchema = z.object({
   archive: archiveAfterReplySchema,
@@ -3037,7 +2992,7 @@ export const sendInboxReplyDraftInputSchema = z.object({
     .string()
     .regex(/^[0-9a-f]{64}$/)
     .optional()
-    .describe("content_sha256 from the exact draft the user approved."),
+    .describe("content_sha256 of the draft the user approved."),
   idempotency_key: idempotencyKeySchema,
 });
 
@@ -3055,12 +3010,7 @@ export const listReplyScanResultsInputSchema = z.object({
   limit: z.number().int().min(1).max(100).default(50),
 });
 
-const addSignatureSchema = z
-  .boolean()
-  .optional()
-  .describe(
-    "true adds the mailbox's shared signature after the text, at the end of text and before </body> in html. Nothing is added when the mailbox has no signature.",
-  );
+const addSignatureSchema = z.boolean().optional().describe("Append the mailbox signature, if any.");
 
 // MCP tools carry files as staged attachment ids only, never inline base64.
 const replyAttachmentFields = {
@@ -3068,8 +3018,18 @@ const replyAttachmentFields = {
     .array(z.string().startsWith("sat_"))
     .max(20)
     .optional()
-    .describe("Staged attachment IDs from shipmail_prepare_staged_attachment_upload."),
+    .describe("From shipmail_prepare_staged_attachment_upload."),
 };
+
+const cancelIfRepliedInputSchema = z
+  .boolean()
+  .optional()
+  .describe(
+    "Cancel on a personal reply from a To or Cc recipient in this conversation that arrives after scheduling and is ingested before dispatch. Needs scheduled_at.",
+  );
+
+const TRACK_REPLY_DESCRIPTION =
+  "true tracks the reply in Waiting; false untracks the conversation; omit to keep its tracking.";
 
 const inboxReplyFields = {
   archive: archiveAfterReplySchema,
@@ -3084,12 +3044,8 @@ const inboxReplyFields = {
   source_rfc_message_id: sourceRfcMessageIdSchema.optional(),
   headers: outboundHeadersSchema.optional(),
   scheduled_at: z.iso.datetime({ offset: true }).optional(),
-  track_reply: z
-    .boolean()
-    .optional()
-    .describe(
-      "true adds the conversation to the Waiting workflow; false explicitly untracks it; omitted keeps the thread's current tracking (a reply on a tracked conversation stays tracked).",
-    ),
+  cancel_if_replied: cancelIfRepliedInputSchema,
+  track_reply: z.boolean().optional().describe(TRACK_REPLY_DESCRIPTION),
   add_signature: addSignatureSchema,
   idempotency_key: idempotencyKeySchema,
 } as const;
@@ -3097,7 +3053,7 @@ const inboxReplyFields = {
 export const replyToInboxMessageInputSchema = z
   .object({
     id: idSchema.describe("Mailbox ID."),
-    message_id: noControlString(256, "message_id").min(1).describe("JMAP inbox message ID."),
+    message_id: inboxMessageIdSchema,
     ...inboxReplyFields,
   })
   .refine((value) => Boolean(value.html || value.text), {
@@ -3112,7 +3068,7 @@ export const replyToInboxThreadInputSchema = z
     id: idSchema.describe("Mailbox ID."),
     thread_id: noControlString(256, "thread_id")
       .min(1)
-      .describe("Conversation ID (thd_...) or the mail server thread ID. Either resolves."),
+      .describe("Conversation ID or mail server thread ID."),
     ...inboxReplyFields,
   })
   .refine((value) => Boolean(value.html || value.text), {
@@ -3125,9 +3081,9 @@ export const replyToInboxThreadInputSchema = z
 export const updateInboxMessageInputSchema = z
   .object({
     id: idSchema.describe("Mailbox ID."),
-    message_id: noControlString(256, "message_id").min(1).describe("JMAP inbox message ID."),
-    read: z.boolean().optional().describe("Set the message read state."),
-    starred: z.boolean().optional().describe("Set the message starred state."),
+    message_id: inboxMessageIdSchema,
+    read: z.boolean().optional(),
+    starred: z.boolean().optional(),
     idempotency_key: idempotencyKeySchema,
   })
   .refine((value) => value.read !== undefined || value.starred !== undefined, {
@@ -3137,8 +3093,8 @@ export const updateInboxMessageInputSchema = z
 export const moveInboxMessageInputSchema = z
   .object({
     id: idSchema.describe("Mailbox ID."),
-    message_id: noControlString(256, "message_id").min(1).describe("JMAP inbox message ID."),
-    from_folder_id: folderIdSchema.optional().describe("Current folder ID, if already known."),
+    message_id: inboxMessageIdSchema,
+    from_folder_id: folderIdSchema.optional().describe("If known."),
     target_role: z.enum(["inbox", "archive", "junk", "trash"] as const).optional(),
     target_folder_id: folderIdSchema.optional(),
     idempotency_key: idempotencyKeySchema,
@@ -3149,7 +3105,7 @@ export const moveInboxMessageInputSchema = z
 
 export const deleteInboxMessageInputSchema = z.object({
   id: idSchema.describe("Mailbox ID."),
-  message_id: noControlString(256, "message_id").min(1).describe("JMAP inbox message ID."),
+  message_id: inboxMessageIdSchema,
   idempotency_key: idempotencyKeySchema,
 });
 
@@ -3157,7 +3113,7 @@ const messageBatchIdSchema = z
   .string()
   .max(100)
   .regex(/^msgb_[0-9a-z]+$/, "Invalid batch_id.")
-  .describe("msgb_ ID returned by a batch send.");
+  .describe("msgb_ ID from a batch send.");
 
 export const listMessagesInputSchema = paginationInputSchema
   .extend({
@@ -3204,7 +3160,7 @@ export const openAiFileInputSchema = z
   .strict();
 export const composeMessageWithFileInputSchema = z
   .object({
-    mailbox_id: idSchema.describe("Mailbox ID to send from."),
+    mailbox_id: idSchema,
     to: z.array(recipientInputSchema).min(1).max(50),
     cc: z.array(recipientInputSchema).max(50).optional(),
     bcc: z.array(recipientInputSchema).max(50).optional(),
@@ -3219,12 +3175,8 @@ export const composeMessageWithFileInputSchema = z
     source_rfc_message_id: sourceRfcMessageIdSchema.optional(),
     headers: outboundHeadersSchema.optional(),
     scheduled_at: z.iso.datetime({ offset: true }).optional(),
-    track_reply: z
-      .boolean()
-      .optional()
-      .describe(
-        "true adds the conversation to the Waiting workflow; false explicitly untracks it; omitted keeps the thread's current tracking (a reply on a tracked conversation stays tracked).",
-      ),
+    cancel_if_replied: cancelIfRepliedInputSchema,
+    track_reply: z.boolean().optional().describe(TRACK_REPLY_DESCRIPTION),
     add_signature: addSignatureSchema,
     file: openAiFileInputSchema,
   })
@@ -3239,7 +3191,7 @@ export const attachmentComposerOutputSchema = z.object({
 });
 export const prepareStagedAttachmentUploadInputSchema = z
   .object({
-    mailbox_id: idSchema.describe("Mailbox ID the staged attachment will be bound to."),
+    mailbox_id: idSchema.describe("Mailbox the upload is bound to."),
     filename: noControlString(256, "filename").min(1),
     content_type: noControlString(256, "content_type").min(1),
     size: z
@@ -3266,8 +3218,7 @@ export const stagedAttachmentUploadPreparationOutputSchema = z.object({
 
 const templateIdSchema = z
   .string()
-  .regex(/^tpl_[A-Za-z0-9_-]{1,96}$/, "Template IDs start with tpl_.")
-  .describe("Template ID (tpl_...).");
+  .regex(/^tpl_[A-Za-z0-9_-]{1,96}$/, "Template IDs start with tpl_.");
 const templateVersionNumberSchema = z.number().int().min(1);
 const templateFallbacksSchema = z
   .record(
@@ -3278,16 +3229,14 @@ const templateFallbacksSchema = z
     message: "At most 200 fallbacks.",
   })
   .describe(
-    "Default value per variable key. A {{key}} without a fallback is required at send time. Every key must be used by the subject, html or text.",
+    "Default per {{key}}; keys without one are required at send. Each key must appear in the template.",
   );
 const templateVariableValuesSchema = z
   .record(z.string().max(200), z.union([z.string().max(512_000), z.number(), z.boolean()]))
   .refine((value) => Object.keys(value).length <= 200, {
     message: "At most 200 variables.",
   })
-  .describe(
-    "Value per {{key}}. Values are inserted as text: HTML-escaped in html, with line breaks removed in the subject.",
-  );
+  .describe("Inserted as text: HTML-escaped in html, no line breaks in subject.");
 
 export const listTemplatesInputSchema = paginationInputSchema;
 export const templateByIdInputSchema = z.object({ id: templateIdSchema });
@@ -3298,18 +3247,11 @@ export const idempotentTemplateByIdInputSchema = z.object({
 export const createTemplateInputSchema = z
   .object({
     name: noControlString(200, "name").trim().min(1),
-    subject: noControlString(998, "subject").min(1).describe("Subject. May use {{key}} variables."),
-    html: z.string().max(512_000).optional().describe("HTML body. May use {{key}} variables."),
-    text: z
-      .string()
-      .max(256_000)
-      .optional()
-      .describe("Plain-text body. May use {{key}} variables."),
+    subject: noControlString(998, "subject").min(1).describe("May use {{key}} variables."),
+    html: z.string().max(512_000).optional().describe("May use {{key}} variables."),
+    text: z.string().max(256_000).optional().describe("May use {{key}} variables."),
     fallbacks: templateFallbacksSchema.optional(),
-    publish: z
-      .boolean()
-      .optional()
-      .describe("Also publish the draft as version 1, so sends can use it at once."),
+    publish: z.boolean().optional().describe("Also publish as version 1, usable at once."),
     idempotency_key: idempotencyKeySchema,
   })
   .strict()
@@ -3326,16 +3268,16 @@ export const updateTemplateInputSchema = z
       .max(512_000)
       .nullable()
       .optional()
-      .describe("Replace the HTML body. Null removes it; html or text must remain."),
+      .describe("null removes it; html or text must remain."),
     text: z
       .string()
       .max(256_000)
       .nullable()
       .optional()
-      .describe("Replace the plain-text body. Null removes it; html or text must remain."),
+      .describe("null removes it; html or text must remain."),
     fallbacks: templateFallbacksSchema
       .optional()
-      .describe("Replace every fallback. Pass {} to remove them all."),
+      .describe("Replaces all fallbacks; {} removes them."),
     idempotency_key: idempotencyKeySchema,
   })
   .strict()
@@ -3354,7 +3296,7 @@ export const previewTemplateInputSchema = z
     variables: templateVariableValuesSchema.optional(),
     version: templateVersionNumberSchema
       .optional()
-      .describe("Render this published version. Omit to render the current draft."),
+      .describe("Published version to render. Omit for the draft."),
   })
   .strict();
 export const listTemplateVersionsInputSchema = paginationInputSchema.extend({
@@ -3362,7 +3304,7 @@ export const listTemplateVersionsInputSchema = paginationInputSchema.extend({
 });
 export const templateVersionInputSchema = z.object({
   id: templateIdSchema,
-  version: templateVersionNumberSchema.describe("Version number, starting at 1."),
+  version: templateVersionNumberSchema,
 });
 export const restoreTemplateVersionInputSchema = templateVersionInputSchema.extend({
   idempotency_key: idempotencyKeySchema,
@@ -3370,18 +3312,14 @@ export const restoreTemplateVersionInputSchema = templateVersionInputSchema.exte
 const sendMessageTemplateInputSchema = z
   .object({
     id: templateIdSchema,
-    version: templateVersionNumberSchema
-      .optional()
-      .describe("Send this version. Omit to send the published version."),
+    version: templateVersionNumberSchema.optional().describe("Omit to send the published version."),
     variables: templateVariableValuesSchema.optional(),
   })
   .strict()
-  .describe(
-    "Send a stored template instead of subject, html and text. Every required variable must be given.",
-  );
+  .describe("Stored template in place of subject, html and text, with every required variable.");
 
 const sendMessageFieldsSchema = z.object({
-  mailbox_id: idSchema.describe("Mailbox ID to send from."),
+  mailbox_id: idSchema,
   to: z.array(recipientInputSchema).min(1).max(50),
   cc: z.array(recipientInputSchema).max(50).optional(),
   bcc: z.array(recipientInputSchema).max(50).optional(),
@@ -3399,20 +3337,14 @@ const sendMessageFieldsSchema = z.object({
     .array(z.string().regex(/^sat_[0-9a-z]+$/, "Invalid staged attachment ID."))
     .max(20)
     .optional()
-    .describe(
-      "Staged attachment IDs returned by the Shipmail raw upload flow. Base64 is intentionally not accepted by MCP.",
-    ),
+    .describe("From shipmail_prepare_staged_attachment_upload."),
   client_reference: noControlString(255, "client_reference").min(1).optional(),
   metadata: messageMetadataSchema.optional(),
   source_rfc_message_id: sourceRfcMessageIdSchema.optional(),
   headers: outboundHeadersSchema.optional(),
   scheduled_at: z.iso.datetime({ offset: true }).optional(),
-  track_reply: z
-    .boolean()
-    .optional()
-    .describe(
-      "true adds the conversation to the Waiting workflow; false explicitly untracks it; omitted keeps the thread's current tracking (a reply on a tracked conversation stays tracked).",
-    ),
+  cancel_if_replied: cancelIfRepliedInputSchema,
+  track_reply: z.boolean().optional().describe(TRACK_REPLY_DESCRIPTION),
   add_signature: addSignatureSchema,
   sandbox_outcome: z.enum(["delivered", "bounced", "complained"] as const).optional(),
 });
@@ -3454,27 +3386,26 @@ export const sendMessageBatchInputSchema = z
       .array(sendMessageBatchItemInputSchema)
       .min(1)
       .max(MAX_MESSAGE_BATCH_SIZE)
-      .describe(
-        `1 to ${MAX_MESSAGE_BATCH_SIZE} messages, each a single-send body without idempotency_key.`,
-      ),
+      .describe("Each a single-send body without idempotency_key."),
     idempotency_key: idempotencyKeySchema,
   })
   .strict();
 export const listScheduledMessagesInputSchema = z.object({
   include_held: z.boolean().default(false),
+  include_cancelled: z.boolean().optional(),
   search: noControlString(200, "search").optional(),
   limit: z.number().int().min(1).max(200).default(100),
 });
 export const getScheduledMessageInputSchema = z.object({
-  id: idSchema.describe("Tracked scheduled message ID, starts with msg_."),
+  id: idSchema,
 });
 export const updateScheduledMessageInputSchema = z
   .object({
-    id: idSchema.describe("Tracked scheduled message ID, starts with msg_."),
-    to: z.array(recipientInputSchema).min(1).max(50),
+    id: idSchema,
+    to: z.array(recipientInputSchema).min(1).max(50).optional(),
     cc: z.array(recipientInputSchema).max(50).optional(),
     bcc: z.array(recipientInputSchema).max(50).optional(),
-    subject: noControlString(998, "subject").min(1),
+    subject: noControlString(998, "subject").min(1).optional(),
     html: z.string().max(512_000).optional(),
     text: z.string().max(256_000).optional(),
     in_reply_to: noControlString(998, "in_reply_to").optional(),
@@ -3483,10 +3414,21 @@ export const updateScheduledMessageInputSchema = z
       .array(z.string().regex(/^sat_[0-9a-z]+$/, "Invalid staged attachment ID."))
       .max(20)
       .optional(),
-    scheduled_at: z.iso.datetime({ offset: true }),
+    scheduled_at: z.iso.datetime({ offset: true }).optional(),
+    cancel_if_replied: z
+      .boolean()
+      .optional()
+      .describe("Turn cancel on reply on or off. May be sent alone."),
     idempotency_key: idempotencyKeySchema,
   })
   .strict()
+  .refine(
+    ({ id: _id, idempotency_key: _key, cancel_if_replied, ...draft }) =>
+      (draft.to !== undefined && draft.subject !== undefined && draft.scheduled_at !== undefined) ||
+      (cancel_if_replied !== undefined &&
+        Object.values(draft).every((field) => field === undefined)),
+    "Provide cancel_if_replied alone, or provide to, subject and scheduled_at.",
+  )
   // Omit both to keep the scheduled draft's stored body; sending either one
   // replaces the body as a unit.
   .refine(
@@ -3513,12 +3455,8 @@ export const replyToMessageInputSchema = z
     source_rfc_message_id: sourceRfcMessageIdSchema.optional(),
     headers: outboundHeadersSchema.optional(),
     scheduled_at: z.iso.datetime({ offset: true }).optional(),
-    track_reply: z
-      .boolean()
-      .optional()
-      .describe(
-        "true adds the conversation to the Waiting workflow; false explicitly untracks it; omitted keeps the thread's current tracking (a reply on a tracked conversation stays tracked).",
-      ),
+    cancel_if_replied: cancelIfRepliedInputSchema,
+    track_reply: z.boolean().optional().describe(TRACK_REPLY_DESCRIPTION),
     add_signature: addSignatureSchema,
     sandbox_outcome: z.enum(["delivered", "bounced", "complained"] as const).optional(),
     idempotency_key: idempotencyKeySchema,
@@ -3532,7 +3470,7 @@ export const replyToMessageInputSchema = z
 
 export const injectSandboxInboundInputSchema = z
   .object({
-    id: idSchema.describe("Logical mailbox ID."),
+    id: idSchema.describe("Mailbox ID."),
     from: recipientInputSchema,
     to: z.array(recipientInputSchema).max(50).optional(),
     cc: z.array(recipientInputSchema).max(50).optional(),
@@ -3554,17 +3492,13 @@ export const listThreadsInputSchema = paginationInputSchema
   .extend({
     mailbox_id: idSchema
       .optional()
-      .describe(
-        "Required unless batch_id is given. Without it the list spans every mailbox the key may read.",
-      ),
+      .describe("Required without batch_id. Omitted, spans every readable mailbox."),
     batch_id: messageBatchIdSchema
       .optional()
-      .describe("Only conversations that contain a message of this batch."),
+      .describe("Only conversations with a message from this batch."),
     attention_state: attentionStatesInputSchema
       .optional()
-      .describe(
-        "Only threads in one of these states. waiting_on_them: you wrote last and track the reply, nothing came back.",
-      ),
+      .describe("waiting_on_them: you wrote last in a tracked conversation, no reply yet."),
     ...attentionWindowInputShape,
   })
   .refine((value) => Boolean(value.mailbox_id || value.batch_id), {
@@ -3579,7 +3513,7 @@ export const replyToThreadInputSchema = z
   .object({
     archive: archiveAfterReplySchema,
     id: idSchema.describe("Thread ID to reply to."),
-    mailbox_id: idSchema.describe("Mailbox that owns the thread."),
+    mailbox_id: idSchema,
     to: z.array(recipientInputSchema).min(1).max(50),
     ...replyAttachmentFields,
     cc: z.array(recipientInputSchema).max(50).optional(),
@@ -3591,12 +3525,8 @@ export const replyToThreadInputSchema = z
     source_rfc_message_id: sourceRfcMessageIdSchema.optional(),
     headers: outboundHeadersSchema.optional(),
     scheduled_at: z.iso.datetime({ offset: true }).optional(),
-    track_reply: z
-      .boolean()
-      .optional()
-      .describe(
-        "true adds the conversation to the Waiting workflow; false explicitly untracks it; omitted keeps the thread's current tracking (a reply on a tracked conversation stays tracked).",
-      ),
+    cancel_if_replied: cancelIfRepliedInputSchema,
+    track_reply: z.boolean().optional().describe(TRACK_REPLY_DESCRIPTION),
     add_signature: addSignatureSchema,
     sandbox_outcome: z.enum(["delivered", "bounced", "complained"] as const).optional(),
     idempotency_key: idempotencyKeySchema,
@@ -3681,33 +3611,27 @@ export const createWebhookInputSchema = z.object({
   description: noControlString(500, "description").optional(),
   mailbox_ids: webhookScopeIdsInputSchema
     .optional()
-    .describe(
-      "Only deliver events for these mailbox IDs (plus mailboxes of domain_ids). Omit for every mailbox. Organization events are always delivered.",
-    ),
+    .describe("Plus mailboxes of domain_ids. Omit for all. Organization events always pass."),
   domain_ids: webhookScopeIdsInputSchema
     .optional()
-    .describe("Only deliver events for these domain IDs and their mailboxes."),
+    .describe("Only events of these domains and their mailboxes."),
   authorization: webhookAuthorizationInputSchema
     .optional()
-    .describe(
-      'Sent verbatim as the Authorization header of every delivery, for example "Bearer <key>". Write-only: stored encrypted and never returned.',
-    ),
+    .describe('Sent as the Authorization header, such as "Bearer <key>". Write-only.'),
   standard_webhooks_secret: webhookStandardWebhooksSecretInputSchema
     .optional()
     .describe(
-      "A whsec_ signing secret from the receiving service, such as a Grok automation webhook trigger. Every delivery then also carries webhook-id, webhook-timestamp and webhook-signature. Write-only: stored encrypted and never returned.",
+      "whsec_ secret from the receiver; deliveries get Standard Webhooks signatures. Write-only.",
     ),
   include_reply_text: z
     .boolean()
     .optional()
-    .describe(
-      "Add reply_text, the sender's new text without quoted history, to message.received deliveries. Needs the messages:read scope.",
-    ),
+    .describe("Add reply_text, the sender's new text. Needs messages:read."),
   authenticated_senders_only: z
     .boolean()
     .optional()
     .describe(
-      "Skip message.received deliveries whose sender_authenticated is false. Use it when an agent acts on the mail it receives.",
+      "Skip message.received when sender_authenticated is false. Use when an agent acts on mail.",
     ),
   allowed_senders: z
     .array(z.string().max(320))
@@ -3715,7 +3639,7 @@ export const createWebhookInputSchema = z.object({
     .nullable()
     .optional()
     .describe(
-      "Deliver message.received only from these senders. Each entry is an address (jane@customer.com) or a domain (customer.com) that matches that exact domain, not its subdomains. At most 100. Omit or pass null for every sender.",
+      "message.received only from these addresses (jane@customer.com) or exact domains (customer.com), no wildcards. Omit or null for all.",
     ),
   idempotency_key: idempotencyKeySchema,
 });
@@ -3728,41 +3652,30 @@ export const updateWebhookInputSchema = z
     active: z.boolean().optional(),
     mailbox_ids: webhookScopeIdsInputSchema
       .optional()
-      .describe("Replace the mailbox filter. Null or [] clears it."),
+      .describe("Replaces the list. null or [] clears it."),
     domain_ids: webhookScopeIdsInputSchema
       .optional()
-      .describe("Replace the domain filter. Null or [] clears it."),
+      .describe("Replaces the list. null or [] clears it."),
     authorization: webhookAuthorizationInputSchema
       .nullable()
       .optional()
-      .describe(
-        "Replace the Authorization header sent with every delivery. Null removes it; omit to keep it. Write-only: never returned.",
-      ),
+      .describe("null removes it; omit keeps it. Write-only."),
     standard_webhooks_secret: webhookStandardWebhooksSecretInputSchema
       .nullable()
       .optional()
-      .describe(
-        "Replace the Standard Webhooks signing secret. Null stops the signatures; omit to keep it. Write-only: never returned.",
-      ),
-    include_reply_text: z
-      .boolean()
-      .optional()
-      .describe(
-        "Turn reply_text on message.received deliveries on or off. Turning it on needs the messages:read scope.",
-      ),
+      .describe("null stops signing; omit keeps it. Write-only."),
+    include_reply_text: z.boolean().optional().describe("On needs messages:read."),
     authenticated_senders_only: z
       .boolean()
       .optional()
-      .describe(
-        "Skip message.received deliveries whose sender_authenticated is false, or stop skipping them.",
-      ),
+      .describe("Skip message.received when sender_authenticated is false."),
     allowed_senders: z
       .array(z.string().max(320))
       .max(100)
       .nullable()
       .optional()
       .describe(
-        "Replace the senders message.received is limited to: addresses or exact domains, at most 100. Null or [] delivers every sender again; omit to keep the list.",
+        "message.received only from these addresses (jane@customer.com) or exact domains (customer.com), no wildcards. Replaces the list; null or [] allows all; omit keeps it.",
       ),
     idempotency_key: idempotencyKeySchema,
   })
@@ -3784,13 +3697,13 @@ export const updateWebhookInputSchema = z
     },
   );
 export const listWebhookDeliveriesInputSchema = paginationInputSchema.extend({
-  id: idSchema.describe("Webhook ID."),
+  id: idSchema,
   status: webhookDeliveryStatusSchema.optional(),
   event_type: webhookEventSchema.optional(),
 });
 export const getWebhookDeliveryInputSchema = z.object({
-  id: idSchema.describe("Webhook ID."),
-  delivery_id: idSchema.describe("Webhook delivery ID."),
+  id: idSchema,
+  delivery_id: idSchema,
 });
 export const replayWebhookDeliveryInputSchema = getWebhookDeliveryInputSchema.extend({
   idempotency_key: idempotencyKeySchema,
@@ -3802,83 +3715,66 @@ export const createEventQueueInputSchema = z.object({
   description: noControlString(500, "description").optional(),
   mailbox_ids: webhookScopeIdsInputSchema
     .optional()
-    .describe(
-      "Only queue events for these mailbox IDs (plus mailboxes of domain_ids). Omit for every mailbox. Organization events are always queued.",
-    ),
+    .describe("Plus mailboxes of domain_ids. Omit for all. Organization events always pass."),
   domain_ids: webhookScopeIdsInputSchema
     .optional()
-    .describe("Only queue events for these domain IDs and their mailboxes."),
+    .describe("Only events of these domains and their mailboxes."),
   include_reply_text: z
     .boolean()
     .optional()
-    .describe(
-      "Add reply_text, the sender's new text without quoted history, to message.received events. Needs the messages:read scope.",
-    ),
+    .describe("Add reply_text, the sender's new text. Needs messages:read."),
   authenticated_senders_only: z
     .boolean()
     .optional()
-    .describe("Skip message.received events whose sender_authenticated is false."),
+    .describe("Skip message.received when sender_authenticated is false."),
   allowed_senders: z
     .array(z.string().max(320))
     .max(100)
     .nullable()
     .optional()
     .describe(
-      "Queue message.received only from these senders. Each entry is an address (jane@customer.com) or a domain (customer.com) that matches that exact domain, not its subdomains. At most 100. Omit or pass null for every sender.",
+      "message.received only from these addresses (jane@customer.com) or exact domains (customer.com), no wildcards. Omit or null for all.",
     ),
   idempotency_key: idempotencyKeySchema,
 });
 export const listEventQueueEventsInputSchema = z.object({
-  id: idSchema.describe("Event queue ID (evq_...)."),
+  id: idSchema,
   limit: z
     .number()
     .int()
     .min(1)
     .max(100)
     .optional()
-    .describe("How many of the oldest unacknowledged events to return, 1-100. Default 50."),
+    .describe("Oldest unacknowledged first. Default 50."),
 });
 export const ackEventQueueEventsInputSchema = z.object({
-  id: idSchema.describe("Event queue ID (evq_...)."),
+  id: idSchema,
   event_ids: z
     .array(z.string().min(1).max(100))
     .min(1)
     .max(100)
-    .describe(
-      "The event_id of each handled event, 1-100. Unknown or already acknowledged IDs are ignored.",
-    ),
+    .describe("Unknown or already acknowledged IDs are ignored."),
 });
 
 export const listSuppressionsInputSchema = paginationInputSchema.extend({
   reason: z
     .enum(SUPPRESSION_LIST_REASONS)
     .optional()
-    .describe(
-      "Only entries with this reason. `unsubscribe` lists newsletter opt-outs, the reader's own choice.",
-    ),
-  scope: z
-    .enum(SUPPRESSION_SCOPES)
-    .optional()
-    .describe(
-      "Only entries with this scope. `all` entries block every send (email a person writes from a mailbox ignores a `soft_bounce` entry). A complaint blocks only its own kind of email: `marketing` newsletters, `transactional` application senders, `mailbox` mail sent from a mailbox.",
-    ),
+    .describe("Only entries with this reason. unsubscribe: newsletter opt-outs."),
+  scope: z.enum(SUPPRESSION_SCOPES).optional().describe("Only entries with this scope."),
 });
 export const addSuppressionInputSchema = z.object({
   email: emailSchema,
   scope: z
     .enum(CREATE_SUPPRESSION_SCOPES)
     .optional()
-    .describe("`all` (the default) blocks every send. `marketing` blocks newsletter sends only."),
+    .describe("all (default) blocks every send; marketing blocks newsletters only."),
 });
 export const removeSuppressionInputSchema = z.object({
   email: emailSchema,
 });
 export const removeSuppressionsBatchInputSchema = z.object({
-  emails: z
-    .array(emailSchema)
-    .min(1)
-    .max(500)
-    .describe("1 to 500 addresses to remove from the suppression list. Duplicates are collapsed."),
+  emails: z.array(emailSchema).min(1).max(500),
 });
 
 export const resubscribeNewsletterOptOutInputSchema = z.object({
@@ -3888,7 +3784,7 @@ export const resubscribeNewsletterOptOutInputSchema = z.object({
     .trim()
     .min(1, "consent_source is required.")
     .max(500)
-    .describe("Where and how the reader opted in again, such as a reply asking to rejoin."),
+    .describe("How the reader opted in again, such as a reply asking to rejoin."),
 });
 
 // --- Customers -----------------------------------------------------------------
@@ -3896,7 +3792,7 @@ export const resubscribeNewsletterOptOutInputSchema = z.object({
 const customerSourceSchema = z
   .string()
   .regex(/^[a-z0-9][a-z0-9_-]{0,31}$/, "source must be a lowercase slug such as hubspot.")
-  .describe("Lowercase slug of the external system, such as hubspot or stripe.");
+  .describe("Lowercase slug, such as hubspot.");
 
 const customerProfileInputShape = {
   name: noControlString(200, "name").nullable().optional(),
@@ -3905,18 +3801,16 @@ const customerProfileInputShape = {
   service_level_id: idSchema
     .nullable()
     .optional()
-    .describe("A reply time from shipmail_list_service_levels, or null for the mailbox default."),
+    .describe("From shipmail_list_service_levels. null: mailbox default."),
   fields: z
     .record(z.string().max(64), customerFieldValueSchema)
     .optional()
-    .describe("Values keyed by customer field key. Replaces the stored values when given."),
+    .describe("Keyed by field key. Replaces all values."),
   tags: z
     .array(z.string().max(200))
     .max(100)
     .optional()
-    .describe(
-      "Free-form labels such as vip or churn risk. Replaces the whole list when given; trimmed, lowercased and deduplicated. At most 20 tags of 1 to 32 characters, without commas.",
-    ),
+    .describe("Replaces the list. Up to 20 tags of 1 to 32 characters, no commas."),
   identifiers: z
     .array(
       z.object({
@@ -3926,9 +3820,7 @@ const customerProfileInputShape = {
     )
     .max(50)
     .optional()
-    .describe(
-      "Email addresses and domains of the customer. Replaces the whole set when given. One owned by another customer is refused, never moved.",
-    ),
+    .describe("Replaces the set. One owned by another customer is refused."),
 };
 
 const customerExternalIdsInputSchema = z
@@ -3941,17 +3833,15 @@ const customerExternalIdsInputSchema = z
   )
   .max(20)
   .optional()
-  .describe("IDs of the customer in other systems. Replaces the whole set when given.");
+  .describe("Replaces the set.");
 
 export const listCustomersInputSchema = paginationInputSchema.extend({
-  email: noControlString(254, "email").optional().describe("Exact email identifier."),
-  domain: noControlString(253, "domain").optional().describe("Exact domain identifier."),
+  email: noControlString(254, "email").optional().describe("Exact match."),
+  domain: noControlString(253, "domain").optional().describe("Exact match."),
   external_source: customerSourceSchema.optional().describe("Give with external_id."),
   external_id: noControlString(255, "external_id").optional(),
-  q: noControlString(200, "q").optional().describe("Search name, company and identifiers."),
-  tag: noControlString(200, "tag")
-    .optional()
-    .describe("Customers with this tag, matched after normalization, so VIP finds vip."),
+  q: noControlString(200, "q").optional().describe("Searches name, company and identifiers."),
+  tag: noControlString(200, "tag").optional().describe("Case-insensitive."),
 });
 export const createCustomerInputSchema = z.object({
   ...customerProfileInputShape,
@@ -3961,11 +3851,9 @@ export const createCustomerInputSchema = z.object({
 export const updateCustomerInputSchema = createCustomerInputSchema.extend({ id: idSchema });
 export const upsertCustomerInputSchema = z.object({
   source: customerSourceSchema,
-  external_id: noControlString(255, "external_id")
-    .min(1)
-    .describe("The customer's ID in that system, unencoded."),
+  external_id: noControlString(255, "external_id").min(1).describe("Unencoded."),
   ...customerProfileInputShape,
-  url: z.string().max(2048).nullable().optional().describe("Link to the record in that system."),
+  url: z.string().max(2048).nullable().optional(),
   idempotency_key: idempotencyKeySchema,
 });
 
@@ -4008,14 +3896,8 @@ const mergeFieldsInputSchema = z
 // characters on one line, message 600, no links, domains, email addresses, phone numbers or
 // invisible characters) and answers 422 with one detail per field.
 const emailCopyEntrySchema = z.object({
-  subject: z.string().min(1).max(480).describe("One line, plain text, at most 120 characters."),
-  message: z
-    .string()
-    .min(1)
-    .max(2400)
-    .describe(
-      "Plain text, at most 600 characters. Line breaks are kept; a blank line starts a paragraph.",
-    ),
+  subject: z.string().min(1).max(480),
+  message: z.string().min(1).max(2400),
 });
 
 export const emailCopySchema = z
@@ -4027,7 +3909,7 @@ export const emailCopySchema = z
   .strict();
 
 const EMAIL_COPY_RULES =
-  "A subject and a message per language (en, fr, es). Only those change; the button, links, expiry, unsubscribe link and sender details stay fixed. A language left out, and a reader whose email is in another language, get the built-in email. No links or domain names, email addresses, phone numbers or invisible characters.";
+  "Replaces the whole object, so include every language to keep. Per language: a one-line subject up to 120 characters and a message up to 600. A missing language gets the built-in email. No links, domains, email addresses, phone numbers or invisible characters.";
 
 export const audienceSchema = z.object({
   object: z.literal("audience"),
@@ -4135,6 +4017,10 @@ export const subscriberSchema = z.object({
     ),
   merge_fields: mergeFieldsSchema,
   consent_source: z.string().nullable(),
+  signup_source: z
+    .string()
+    .nullable()
+    .describe("The reader's signup source, such as checklist, or null."),
   created_at: z.string(),
   updated_at: z.string(),
 });
@@ -4192,11 +4078,11 @@ export const confirmationResendOutputSchema = z.object({ result: confirmationRes
 export const listAudiencesInputSchema = paginationInputSchema;
 
 export const createAudienceInputSchema = z.object({
-  name: noControlString(200, "name").min(1).describe("Audience name."),
-  description: noControlString(2000, "description").nullish().describe("Optional description."),
+  name: noControlString(200, "name").min(1),
+  description: noControlString(2000, "description").nullish(),
   consent_source: noControlString(500, "consent_source")
     .min(1)
-    .describe("Where and how these people opted in. This is a required consent attestation."),
+    .describe("Where and how these people opted in (consent attestation)."),
   idempotency_key: idempotencyKeySchema,
 });
 
@@ -4207,34 +4093,28 @@ export const updateAudienceInputSchema = z.object({
   view_in_browser_default: z
     .boolean()
     .optional()
-    .describe("Whether new issues for this audience start with a View in browser link."),
+    .describe("Default view_in_browser for new issues."),
   track_engagement_default: z
     .boolean()
     .optional()
-    .describe(
-      "Whether new newsletters for this audience track opens and clicks when created without track_engagement. Off by default.",
-    ),
+    .describe("Default track_engagement for new newsletters. Off by default."),
   publish_target_default: z
     .enum(NEWSLETTER_PUBLISH_TARGETS)
     .optional()
-    .describe(
-      "Where new issues created in the dashboard for this audience go. Existing issues keep their own value.",
-    ),
+    .describe("Default publish_target for new dashboard issues."),
   add_utm_tags_default: z
     .boolean()
     .optional()
-    .describe("Whether new issues created in the dashboard for this audience add UTM tags."),
+    .describe("Default add_utm_tags for new dashboard issues."),
   feed_entry_url_default: newsletterWebUrlSchema
     .nullable()
     .optional()
-    .describe(
-      "The http(s) feed title link new issues created in the dashboard for this audience start with. null clears it.",
-    ),
+    .describe("Default feed_entry_url for new dashboard issues. null clears it."),
   cleanup_enabled: z
     .boolean()
     .optional()
     .describe(
-      "Turn list cleanup on or off. A cold subscriber gets one last-chance email in place of the next newsletter.",
+      "List cleanup: a cold subscriber gets a last-chance email instead of the next newsletter.",
     ),
   cleanup_ignored_issues: z
     .number()
@@ -4242,37 +4122,33 @@ export const updateAudienceInputSchema = z.object({
     .min(2)
     .max(100)
     .optional()
-    .describe(
-      "Tracked newsletters ignored in a row before a subscriber counts as cold. Default 6.",
-    ),
+    .describe("Tracked newsletters ignored in a row before a subscriber is cold. Default 6."),
   cleanup_inactive_days: z
     .number()
     .int()
     .min(30)
     .max(3650)
     .optional()
-    .describe("Days without a sign of life before a subscriber counts as cold. Default 180."),
+    .describe("Days without a sign of life before a subscriber is cold. Default 180."),
   cleanup_send_last_chance: z
     .boolean()
     .optional()
     .describe(
-      "With list cleanup on, true (default, recommended) sends a cold subscriber one last-chance email first; false makes them dormant at the next send with no email.",
+      "true (default) sends the last-chance email first; false makes a cold subscriber dormant at the next send.",
     ),
   confirmation_email_copy: emailCopySchema
     .nullish()
     .describe(
-      `Replaces the double opt-in confirmation email's wording; null or {} clears it, omit to keep it. ${EMAIL_COPY_RULES} Adding or changing text needs a paid plan and newsletter sending in good standing.`,
+      `Double opt-in confirmation email wording. null or {} clears it. ${EMAIL_COPY_RULES} Setting text needs a paid plan and newsletter sending in good standing.`,
     ),
   last_chance_email_copy: emailCopySchema
     .nullish()
-    .describe(
-      `Replaces the list-cleanup last-chance email's wording, with the same rules as confirmation_email_copy. ${EMAIL_COPY_RULES}`,
-    ),
+    .describe("Last-chance email wording. Same rules as confirmation_email_copy."),
   idempotency_key: idempotencyKeySchema,
 });
 
 export const audienceFeedInputSchema = z.object({
-  audience_id: idSchema.describe("Audience ID."),
+  audience_id: idSchema,
 });
 
 // The API caps feed URLs at 2000 characters (updateAudienceFeedApiSchema); mirror it so
@@ -4290,7 +4166,7 @@ export const updateAudienceFeedInputSchema = audienceFeedInputSchema
     site_url: feedPublicHttpsUrlSchema.nullish(),
     canonical_url: feedPublicHttpsUrlSchema
       .nullish()
-      .describe("Publisher-owned https feed URL to emit as the Atom self link, or null to clear."),
+      .describe("Publisher-owned https feed URL for the Atom self link. null clears it."),
     author_name: noControlString(200, "author_name").nullish(),
     icon_url: feedPublicHttpsUrlSchema.nullish(),
     entry_limit: z
@@ -4299,9 +4175,7 @@ export const updateAudienceFeedInputSchema = audienceFeedInputSchema
       .min(10)
       .max(100)
       .nullish()
-      .describe(
-        "Stored number of recent newsletters in the feed, from 10 to 100, or null for default.",
-      ),
+      .describe("Recent newsletters kept in the feed. null uses the default."),
     idempotency_key: idempotencyKeySchema,
   })
   .refine(
@@ -4322,10 +4196,16 @@ export const audienceFeedMutationInputSchema = audienceFeedInputSchema.extend({
 });
 
 export const listSubscribersInputSchema = paginationInputSchema.extend({
-  audience_id: idSchema.describe("Audience ID."),
-  status: z.enum(SUBSCRIBER_STATUSES).optional().describe("Filter by subscriber status."),
-  email: emailSchema.optional().describe("Filter to an exact email address."),
+  audience_id: idSchema,
+  status: z.enum(SUBSCRIBER_STATUSES).optional(),
+  email: emailSchema.optional().describe("Exact match."),
 });
+
+const signupSourceSchema = z
+  .string()
+  .trim()
+  .toLowerCase()
+  .regex(/^[a-z0-9_-]{1,40}$/, "Use up to 40 lowercase letters, digits, - or _.");
 
 const subscriberFieldsSchema = z.object({
   email_address: emailSchema,
@@ -4333,46 +4213,49 @@ const subscriberFieldsSchema = z.object({
   merge_fields: mergeFieldsInputSchema.optional(),
   consent_source: noControlString(500, "consent_source").nullish(),
   consent_ip: noControlString(64, "consent_ip").nullish(),
+  signup_source: signupSourceSchema
+    .nullish()
+    .describe("Starts live flows triggered by this source, even for an existing subscriber."),
 });
 
 export const addSubscriberInputSchema = subscriberFieldsSchema.extend({
-  audience_id: idSchema.describe("Audience ID."),
+  audience_id: idSchema,
   idempotency_key: idempotencyKeySchema,
 });
 
 export const addSubscribersBatchInputSchema = z.object({
-  audience_id: idSchema.describe("Audience ID."),
+  audience_id: idSchema,
   subscribers: z.array(subscriberFieldsSchema).min(1).max(1000),
   dry_run: z
     .boolean()
     .optional()
     .describe(
-      "Check the list without adding anyone: each row gets the outcome it would have, and nothing is written, charged or sent. It does not check the subscriber cap, the monthly add quota or the key's welcome-recipient permission.",
+      "Returns each row's outcome without writing, charging or sending. Skips quota and permission checks.",
     ),
   idempotency_key: idempotencyKeySchema,
 });
 
 export const getSubscriberInputSchema = z.object({
-  audience_id: idSchema.describe("Audience ID."),
-  subscriber_id: idSchema.describe("Subscriber ID."),
+  audience_id: idSchema,
+  subscriber_id: idSchema,
 });
 
 export const getSubscriberByEmailInputSchema = z.object({
-  audience_id: idSchema.describe("Audience ID."),
+  audience_id: idSchema,
   email: emailSchema,
 });
 
 export const updateSubscriberInputSchema = z.object({
-  audience_id: idSchema.describe("Audience ID."),
-  subscriber_id: idSchema.describe("Subscriber ID."),
+  audience_id: idSchema,
+  subscriber_id: idSchema,
   display_name: noControlString(200, "display_name").nullish(),
   merge_fields: mergeFieldsInputSchema.optional(),
   idempotency_key: idempotencyKeySchema,
 });
 
 export const subscriberActionInputSchema = z.object({
-  audience_id: idSchema.describe("Audience ID."),
-  subscriber_id: idSchema.describe("Subscriber ID."),
+  audience_id: idSchema,
+  subscriber_id: idSchema,
   idempotency_key: idempotencyKeySchema,
 });
 
@@ -4381,26 +4264,24 @@ export const unsubscribeSubscriberInputSchema = subscriberActionInputSchema.exte
     .enum(["organization", "audience"])
     .optional()
     .describe(
-      "organization (default): no newsletter of the organization reaches the address again. audience: the subscriber leaves this audience only, as an issue's unsubscribe link does; already unsubscribed there is a no-op.",
+      "organization (default): no newsletter of the organization reaches the address again. audience: leaves this audience only.",
     ),
 });
 
 export const resubscribeSubscriberInputSchema = subscriberActionInputSchema.extend({
   consent_source: noControlString(500, "consent_source")
     .min(1)
-    .describe("Where and how this subscriber opted in again."),
+    .describe("How the subscriber opted in again."),
 });
 
 export const resendSubscriberConfirmationInputSchema = z.object({
-  audience_id: idSchema.describe("Audience ID."),
+  audience_id: idSchema,
   subscriber_ids: z
     .array(idSchema)
     .min(1)
     .max(100)
     .optional()
-    .describe(
-      "Pending subscribers to email. Omit to email every eligible pending subscriber, at most 500 per call.",
-    ),
+    .describe("Omit to email every eligible pending subscriber, at most 500 per call."),
   idempotency_key: idempotencyKeySchema,
 });
 
@@ -4408,8 +4289,7 @@ export const resendSubscriberConfirmationInputSchema = z.object({
 const segmentMergeFieldKeySchema = z
   .string()
   .trim()
-  .regex(/^[a-z0-9_]{1,80}$/, "field must be 1-80 lowercase letters, digits or underscores.")
-  .describe("Merge field key.");
+  .regex(/^[a-z0-9_]{1,80}$/, "field must be 1-80 lowercase letters, digits or underscores.");
 
 const segmentRuleSchema = z.union([
   z.discriminatedUnion("operator", [
@@ -4417,13 +4297,13 @@ const segmentRuleSchema = z.union([
       kind: z.literal("merge_field"),
       field: segmentMergeFieldKeySchema,
       operator: z.enum(["equals", "not_equals", "contains", "not_contains"]),
-      value: z.string().trim().max(500).describe("Compared case-insensitively."),
+      value: z.string().trim().max(500).describe("Case-insensitive."),
     }),
     z.object({
       kind: z.literal("merge_field"),
       field: segmentMergeFieldKeySchema,
       operator: z.enum(["is_set", "is_not_set"]),
-      value: z.literal("").optional().describe("Omit: these operators take no value."),
+      value: z.literal("").optional().describe("Omit."),
     }),
   ]),
   z.object({
@@ -4448,12 +4328,10 @@ const segmentRuleSchema = z.union([
   }),
 ]);
 
-export const segmentDefinitionSchema = z
-  .object({
-    match: z.enum(["all", "any"]).describe("all: every rule matches; any: at least one."),
-    rules: z.array(segmentRuleSchema).min(1).max(10),
-  })
-  .describe("Which subscribed members of the audience belong to the segment.");
+export const segmentDefinitionSchema = z.object({
+  match: z.enum(["all", "any"]),
+  rules: z.array(segmentRuleSchema).min(1).max(10),
+});
 
 export const segmentSchema = z.object({
   object: z.literal("segment"),
@@ -4473,8 +4351,7 @@ const segmentIdInputSchema = z
   .string()
   .trim()
   .max(80)
-  .regex(/^nwsseg_[A-Za-z0-9_-]+$/, "Segment ID must start with nwsseg_.")
-  .describe("Segment ID (nwsseg_...).");
+  .regex(/^nwsseg_[A-Za-z0-9_-]+$/, "Segment ID must start with nwsseg_.");
 
 const segmentNameInputSchema = noControlString(120, "name")
   .trim()
@@ -4482,7 +4359,7 @@ const segmentNameInputSchema = noControlString(120, "name")
   .describe("Unique within the audience.");
 
 export const listSegmentsInputSchema = z.object({
-  audience_id: idSchema.describe("Audience ID."),
+  audience_id: idSchema,
 });
 
 export const getSegmentInputSchema = listSegmentsInputSchema.extend({
@@ -4588,6 +4465,12 @@ export const newsletterSchema = z.object({
     .enum(NEWSLETTER_STYLING_MODES)
     .describe(
       "styled applies Shipmail's email theme. plain sends your HTML without injected styles, width, or centering, so the reader's email client styles it.",
+    ),
+  topics: z
+    .array(z.string())
+    .default([])
+    .describe(
+      "The issue's topics, each listed as an Atom category in the audience's feed and as a topic on its newsletter website.",
     ),
   track_engagement: z.boolean().describe("Whether this newsletter tracks opens and clicks."),
   add_utm_tags: z.boolean().describe("Whether this newsletter adds UTM tags to its links."),
@@ -4773,45 +4656,43 @@ export const newsletterSenderIdentityOutputSchema = z.object({
 });
 
 export const createNewsletterDomainInputSchema = z.object({
-  root_domain: domainNameSchema.describe("The domain you own, e.g. example.com."),
+  root_domain: domainNameSchema.describe("A domain you own, such as example.com."),
   subdomain: noControlString(253, "subdomain")
     .min(1)
     .optional()
-    .describe('A label under root_domain ("news", the default) or the full subdomain name.'),
+    .describe('A label under root_domain (default "news") or the full subdomain.'),
   from_local_part: noControlString(64, "from_local_part")
     .optional()
-    .describe('The part before @ in the From address. Defaults to "updates".'),
-  reply_to_address: emailSchema.describe(
-    "Where reader replies go, on a domain you receive mail on.",
-  ),
+    .describe('The part before @ in From. Default "updates".'),
+  reply_to_address: emailSchema.describe("Where replies go; a domain you receive mail on."),
   reply_to_name: noControlString(160, "reply_to_name").optional(),
   idempotency_key: idempotencyKeySchema,
 });
 export const newsletterDomainByIdInputSchema = z.object({
-  id: idSchema.describe("Newsletter domain ID (nwsdom_...)."),
+  id: idSchema,
   idempotency_key: idempotencyKeySchema,
 });
 const MAKE_DEFAULT_DESCRIPTION =
-  "true makes this the organization's default identity. false keeps it from being the default (an identity that was the default stops being it). Left out, the organization's first identity becomes the default and the default is otherwise unchanged.";
+  "true makes it the default. false removes it as the default if it is. Omit to leave the default alone; a first identity becomes the default.";
 export const getNewsletterDomainInputSchema = z.object({
-  id: idSchema.describe("Newsletter domain ID (nwsdom_...)."),
+  id: idSchema,
 });
 export const getNewsletterSenderIdentityInputSchema = z.object({
-  id: idSchema.describe("Sender identity ID (nwsid_...)."),
+  id: idSchema,
 });
 export const createNewsletterSenderIdentityInputSchema = z.object({
-  newsletter_domain_id: idSchema.describe("Newsletter domain ID (nwsdom_...)."),
+  newsletter_domain_id: idSchema,
   from_name: noControlString(120, "from_name").min(1),
   business_name: noControlString(160, "business_name")
     .min(1)
-    .describe("The sender's legal or trading name, shown in the footer."),
+    .describe("Legal or trading name, shown in the footer."),
   postal_address: noControlString(500, "postal_address").nullish(),
   footer_text: noControlString(500, "footer_text").nullish(),
   make_default: z.boolean().optional().describe(MAKE_DEFAULT_DESCRIPTION),
   idempotency_key: idempotencyKeySchema,
 });
 export const updateNewsletterSenderIdentityInputSchema = z.object({
-  id: idSchema.describe("Sender identity ID (nwsid_...)."),
+  id: idSchema,
   newsletter_domain_id: idSchema.optional(),
   from_name: noControlString(120, "from_name").min(1).optional(),
   business_name: noControlString(160, "business_name").min(1).optional(),
@@ -4821,7 +4702,7 @@ export const updateNewsletterSenderIdentityInputSchema = z.object({
   idempotency_key: idempotencyKeySchema,
 });
 export const newsletterSenderIdentityByIdInputSchema = z.object({
-  id: idSchema.describe("Sender identity ID (nwsid_...)."),
+  id: idSchema,
   idempotency_key: idempotencyKeySchema,
 });
 export const newslettersOutputSchema = z.object({
@@ -4860,15 +4741,15 @@ export const newsletterRecipientsOutputSchema = z.object({
   pagination: paginationSchema,
 });
 export const listNewsletterRecipientsInputSchema = paginationInputSchema.extend({
-  id: idSchema.describe("Newsletter ID."),
-  status: z.enum(NEWSLETTER_RECIPIENT_STATUSES).optional().describe("Only readers in this status."),
+  id: idSchema,
+  status: z.enum(NEWSLETTER_RECIPIENT_STATUSES).optional(),
   reason: z
     .enum(NEWSLETTER_RECIPIENT_REASONS)
     .optional()
-    .describe("Only readers with this reason, such as opted_out or suppressed."),
+    .describe("Such as opted_out or suppressed."),
 });
 export const getNewsletterRecipientByEmailInputSchema = z.object({
-  id: idSchema.describe("Newsletter ID."),
+  id: idSchema,
   email: emailSchema,
 });
 export const newsletterTestSendOutputSchema = z.object({
@@ -4919,7 +4800,7 @@ const newsletterBlockResponseFields: NewsletterBlockFields = {
 // Described once on each blocks field rather than on every block type, which would repeat it in
 // the tool schema for each of the 14 types.
 const NEWSLETTER_BLOCKS_DESCRIPTION =
-  "Each block's optional visibility sets where it shows and to which readers. channel: all, email (hidden on the website) or web (hidden in the email). segment_id: a segment of the issue's audience, with segment_rule in (only its readers) or not_in (everyone else). The website shows a block as a reader in no segment sees it. Membership is fixed when the send is scheduled. Welcome emails accept channel only.";
+  "Per-block visibility: channel all, email or web; segment_id with segment_rule in or not_in. Segment membership is fixed when the send is scheduled. The website shows a block as a reader in no segment sees it. Welcome emails take channel only.";
 
 function newsletterBlockSchema({
   text,
@@ -5104,10 +4985,10 @@ function hasOneNewsletterBodySource(value: {
 }
 
 const newsletterDraftFieldsInputSchema = {
-  audience_id: idSchema.describe("Audience ID."),
-  sender_identity_id: idSchema.describe("Newsletter sender identity ID."),
-  name: noControlString(160, "name").min(1).describe("Internal newsletter draft name."),
-  subject: noControlString(200, "subject").min(1).describe("Email subject line."),
+  audience_id: idSchema,
+  sender_identity_id: idSchema.describe("From shipmail_list_newsletter_sender_identities."),
+  name: noControlString(160, "name").min(1),
+  subject: noControlString(200, "subject").min(1),
   preview_text: noControlString(240, "preview_text").nullish(),
   body_html: z.string().max(250_000).nullish(),
   body_text: z.string().max(250_000).nullish(),
@@ -5122,7 +5003,7 @@ const newsletterDraftFieldsInputSchema = {
     .max(100_000)
     .optional()
     .describe(
-      "The body as Markdown, instead of blocks or body_html. Shipmail converts headings, paragraphs, lists, quotes, code, images, links, dividers and tables to blocks, and stores blocks only. A callout starts with a line ':::callout' (optionally followed by info, warning or success, then a title) and ends with a line ':::'. Raw HTML stays visible text.",
+      "Markdown that replaces blocks and body_html: send it without them. A callout is a ':::callout' line (optionally info, warning or success, then a title), the text, then a ':::' line. Raw HTML stays text.",
     ),
   send_window_hours: z.number().int().min(1).max(24).optional(),
   archive_visibility: z
@@ -5134,53 +5015,52 @@ const newsletterDraftFieldsInputSchema = {
     .optional()
     .describe(NEWSLETTER_PUBLISH_TARGET_DESCRIPTION),
   view_in_browser: z.boolean().optional().describe(NEWSLETTER_VIEW_IN_BROWSER_DESCRIPTION),
-  feed_entry_url: newsletterWebUrlSchema
-    .nullish()
-    .describe(
-      "Optional Atom entry destination. Feed readers link the newsletter title here instead of to its web archive, including when the archive is private.",
-    ),
+  feed_entry_url: newsletterWebUrlSchema.nullish(),
   styling_mode: z
     .enum(NEWSLETTER_STYLING_MODES)
     .optional()
-    .describe(
-      "styled applies Shipmail's email theme. plain sends your HTML without injected styles, width, or centering, so the reader's email client styles it.",
-    ),
-  track_engagement: z
-    .boolean()
-    .optional()
-    .describe(
-      "Track opens and clicks for this newsletter. Omit on create to use the audience's track_engagement_default (off unless the owner turned it on); omit on update to keep the current value. Fails with validation_error when open and click tracking is not available. Changes only while the newsletter is an editable draft or a future scheduled newsletter.",
-    ),
-  add_utm_tags: z
-    .boolean()
-    .optional()
-    .describe(
-      "Adds utm_source=shipmail, utm_medium (email or feed) and utm_campaign (a slug of the subject) to the newsletter's http and https links. Links that already carry a utm_ parameter are left alone. Off by default; omit on update to keep the current value. Changes only while the newsletter is an editable draft or a future scheduled newsletter.",
-    ),
-  subject_b: noControlString(200, "subject_b")
-    .nullish()
-    .describe(
-      "A second subject to test against subject. Each goes to subject_test_percent of the subscribers first; after subject_test_hours the one with more human clicks goes to the rest. Requires track_engagement. Null removes the test.",
-    ),
+    .describe("plain sends your HTML unstyled."),
+  track_engagement: z.boolean().optional(),
+  add_utm_tags: z.boolean().optional(),
+  subject_b: noControlString(200, "subject_b").nullish(),
   subject_test_percent: z
     .number()
     .int()
     .min(1)
     .max(25)
     .nullish()
-    .describe("Share of subscribers each subject goes to first. Default 10."),
+    .describe("Percent of subscribers each subject goes to. Default 10."),
   subject_test_hours: z
     .number()
     .int()
     .min(1)
     .max(72)
     .nullish()
-    .describe("Hours after both test slices finish before the winner goes to the rest. Default 4."),
+    .describe("Hours before the winner goes out. Default 4."),
+  topics: z
+    .array(z.string())
+    .max(20)
+    .optional()
+    .describe("Up to 5 topics of 1 to 40 characters, each with a letter or digit."),
 } as const;
+
+const NEWSLETTER_DRAFT_ONLY = "Changes only on a draft or future scheduled newsletter.";
 
 export const createNewsletterInputSchema = z
   .object({
     ...newsletterDraftFieldsInputSchema,
+    feed_entry_url: newsletterDraftFieldsInputSchema.feed_entry_url.describe(
+      "Where feed readers link the title instead of the web archive.",
+    ),
+    track_engagement: newsletterDraftFieldsInputSchema.track_engagement.describe(
+      "Omitted, uses the audience's track_engagement_default. validation_error when tracking is unavailable.",
+    ),
+    add_utm_tags: newsletterDraftFieldsInputSchema.add_utm_tags.describe(
+      "Adds utm_ tags to links that have none. Off by default.",
+    ),
+    subject_b: newsletterDraftFieldsInputSchema.subject_b.describe(
+      "A/B test subject. Each subject goes to subject_test_percent of subscribers; after subject_test_hours the one with more human clicks goes to the rest. Requires track_engagement.",
+    ),
     idempotency_key: idempotencyKeySchema,
   })
   .refine(
@@ -5214,10 +5094,10 @@ const newsletterChangelogMediaInputSchema = z.discriminatedUnion("kind", [
 ]);
 
 export const createNewsletterFromChangelogInputSchema = z.object({
-  audience_id: idSchema.describe("Audience ID."),
-  sender_identity_id: idSchema.describe("Newsletter sender identity ID."),
-  name: noControlString(160, "name").min(1).describe("Internal newsletter draft name."),
-  subject: noControlString(200, "subject").min(1).describe("Email subject line."),
+  audience_id: idSchema,
+  sender_identity_id: idSchema.describe("From shipmail_list_newsletter_sender_identities."),
+  name: noControlString(160, "name").min(1),
+  subject: noControlString(200, "subject").min(1),
   preview_text: noControlString(240, "preview_text").nullish(),
   tone: z.enum(["concise", "friendly", "technical"]).default("concise"),
   entries: z
@@ -5251,20 +5131,15 @@ export const createNewsletterFromChangelogInputSchema = z.object({
     .describe(NEWSLETTER_PUBLISH_TARGET_DESCRIPTION),
   view_in_browser: z.boolean().optional().describe(NEWSLETTER_VIEW_IN_BROWSER_DESCRIPTION),
   feed_entry_url: newsletterWebUrlSchema.nullish(),
-  styling_mode: z
-    .enum(NEWSLETTER_STYLING_MODES)
-    .optional()
-    .describe(
-      "styled applies Shipmail's email theme. plain sends your HTML without injected styles, width, or centering, so the reader's email client styles it.",
-    ),
+  styling_mode: newsletterDraftFieldsInputSchema.styling_mode,
   idempotency_key: idempotencyKeySchema,
 });
 
 export const updateNewsletterInputSchema = z
   .object({
-    id: idSchema.describe("Newsletter ID."),
+    id: idSchema,
     audience_id: newsletterDraftFieldsInputSchema.audience_id.optional(),
-    sender_identity_id: newsletterDraftFieldsInputSchema.sender_identity_id.optional(),
+    sender_identity_id: idSchema.optional(),
     name: newsletterDraftFieldsInputSchema.name.optional(),
     subject: newsletterDraftFieldsInputSchema.subject.optional(),
     preview_text: newsletterDraftFieldsInputSchema.preview_text,
@@ -5278,11 +5153,15 @@ export const updateNewsletterInputSchema = z
     view_in_browser: newsletterDraftFieldsInputSchema.view_in_browser,
     feed_entry_url: newsletterDraftFieldsInputSchema.feed_entry_url,
     styling_mode: newsletterDraftFieldsInputSchema.styling_mode,
-    track_engagement: newsletterDraftFieldsInputSchema.track_engagement,
-    add_utm_tags: newsletterDraftFieldsInputSchema.add_utm_tags,
-    subject_b: newsletterDraftFieldsInputSchema.subject_b,
+    track_engagement:
+      newsletterDraftFieldsInputSchema.track_engagement.describe(NEWSLETTER_DRAFT_ONLY),
+    add_utm_tags: newsletterDraftFieldsInputSchema.add_utm_tags.describe(NEWSLETTER_DRAFT_ONLY),
+    subject_b: newsletterDraftFieldsInputSchema.subject_b.describe("null removes the test."),
     subject_test_percent: newsletterDraftFieldsInputSchema.subject_test_percent,
     subject_test_hours: newsletterDraftFieldsInputSchema.subject_test_hours,
+    topics: newsletterDraftFieldsInputSchema.topics.describe(
+      "Up to 5 topics of 1 to 40 characters, each with a letter or digit. [] removes them; a topics-only update also works on a sent issue.",
+    ),
     idempotency_key: idempotencyKeySchema,
   })
   .refine(
@@ -5306,7 +5185,8 @@ export const updateNewsletterInputSchema = z
       value.add_utm_tags !== undefined ||
       value.subject_b !== undefined ||
       value.subject_test_percent !== undefined ||
-      value.subject_test_hours !== undefined,
+      value.subject_test_hours !== undefined ||
+      value.topics !== undefined,
     {
       message: "Provide at least one newsletter field to update.",
     },
@@ -5319,13 +5199,13 @@ export const listNewsletterAssetsInputSchema = paginationInputSchema.extend({
   q: z.string().max(120).optional(),
 });
 export const registerNewsletterAssetInputSchema = z.object({
-  url: z.string().url().describe("A Shipmail-hosted newsletter image or video URL to register."),
-  filename: z.string().max(255).optional().describe("Optional display filename for the asset."),
+  url: z.string().url().describe("A Shipmail-hosted image or video URL."),
+  filename: z.string().max(255).optional(),
   thumbnail_url: z
     .string()
     .url()
     .optional()
-    .describe("For a video, its Shipmail-hosted thumbnail image URL."),
+    .describe("For a video, its Shipmail-hosted thumbnail URL."),
   idempotency_key: idempotencyKeySchema,
 });
 const newsletterAssetUploadContentTypeSchema = z.enum([
@@ -5411,63 +5291,61 @@ export const newsletterAssetUploadPreparationOutputSchema = z.object({
 });
 export const audienceDesignOutputSchema = z.object({ design: newsletterDesignStateSchema });
 export const updateAudienceDesignInputSchema = z.object({
-  id: idSchema.describe("Audience ID."),
-  design: newsletterDesignSchema.describe("The complete replacement design draft."),
+  id: idSchema,
+  design: newsletterDesignSchema.describe("Replaces the whole draft."),
 });
 
 export const publishAudienceDesignInputSchema = newsletterDesignPublishSchema.extend({
-  id: idSchema.describe("Audience ID."),
+  id: idSchema,
   expected_draft: newsletterDesignPublishSchema.shape.expected_draft.describe(
-    "The complete design object the user approved after previewing it.",
+    "The complete design the user approved after previewing it.",
   ),
 });
 
 export const previewNewsletterInputSchema = z.object({
-  design: newsletterDesignSchema
-    .optional()
-    .describe("Use this design for the email preview without saving it."),
-  id: idSchema.describe("Newsletter ID."),
+  design: newsletterDesignSchema.optional().describe("Preview with this design without saving it."),
+  id: idSchema,
   preview_as: z
     .discriminatedUnion("type", [
       z.object({ type: z.literal("sample") }).strict(),
       z
         .object({
           type: z.literal("subscriber"),
-          subscriber_id: idSchema.describe("Subscriber ID (audmem_...)."),
+          subscriber_id: idSchema,
         })
         .strict(),
     ])
     .optional()
     .describe(
-      'Whose email to render. { type: "sample" } (the default) uses sample merge values. { type: "subscriber", subscriber_id } renders it for one reader a send would reach, and needs the audiences:read scope.',
+      "sample (default) uses sample values. subscriber renders one reader a send would reach; needs audiences:read.",
     ),
 });
 export const sendNewsletterTestInputSchema = z.object({
-  id: idSchema.describe("Newsletter ID."),
+  id: idSchema,
   recipient_email: emailSchema,
   idempotency_key: idempotencyKeySchema,
 });
 export const scheduleNewsletterInputSchema = z.object({
-  id: idSchema.describe("Newsletter ID."),
-  scheduled_at: z.iso.datetime({ offset: true }).describe("ISO 8601 scheduled send time."),
+  id: idSchema,
+  scheduled_at: z.iso.datetime({ offset: true }).describe("ISO 8601 with offset."),
   limit: z
     .number()
     .int()
     .min(1)
     .nullish()
     .describe(
-      "Send only to this many of the most engaged subscribers. The rest wait until you send the newsletter to more.",
+      "Send only to this many most engaged subscribers. The rest wait for shipmail_send_newsletter_to_more.",
     ),
   idempotency_key: idempotencyKeySchema,
 });
 export const sendNewsletterToMoreInputSchema = z.object({
-  id: idSchema.describe("Newsletter ID."),
+  id: idSchema,
   count: z
     .number()
     .int()
     .min(1)
     .nullish()
-    .describe("The next this many most engaged held subscribers. Omit to send to all of them."),
+    .describe("The next this many most engaged held subscribers. Omit for all."),
   idempotency_key: idempotencyKeySchema,
 });
 
@@ -5499,7 +5377,7 @@ const localDateTimeSchema = z
 const isoDurationSchema = z.string().regex(/^[-+]?P/, "Must be an ISO 8601 duration (e.g. PT1H).");
 // A UTC instant for time-range queries.
 const utcInstantSchema = z.string().min(1).max(64).describe("UTC instant (ISO 8601).");
-const ianaTimeZoneSchema = z.string().min(1).max(64).describe("IANA time zone.");
+const ianaTimeZoneSchema = z.string().min(1).max(64);
 
 export const recurrenceNDaySchema = z.object({
   day: z.enum(WEEKDAYS),
@@ -5522,9 +5400,7 @@ const calendarPersonSchema = z.object({ email: z.string(), name: z.string().null
 const calendarAttendeeSchema = calendarPersonSchema.extend({
   status: z.enum(["needs-action", "accepted", "declined", "tentative"]),
 });
-const calendarInvitationLanguageSchema = z
-  .enum(CALENDAR_INVITATION_LANGUAGES)
-  .describe("Language for invitation, update, cancellation, and RSVP interface copy.");
+const calendarInvitationLanguageSchema = z.enum(CALENDAR_INVITATION_LANGUAGES);
 
 export const calendarEventSchema = z.object({
   object: z.literal("calendar_event"),
@@ -5554,7 +5430,61 @@ export const calendarEventSchema = z.object({
   attendees: z.array(calendarAttendeeSchema),
   created_at: z.string().nullable(),
   updated_at: z.string().nullable(),
+  read_only: z
+    .boolean()
+    .optional()
+    .describe(
+      "True for an event of a subscribed calendar (an xevt_ id): it cannot be updated or deleted, and its title is null unless the calendar shows titles.",
+    ),
 });
+
+export const calendarSchema = z.object({
+  object: z.literal("calendar"),
+  id: z
+    .string()
+    .describe(
+      "A mailbox calendar id, or an xcal_ id for a subscribed calendar. Pass it as calendar_id to list its events.",
+    ),
+  kind: z
+    .enum(["mailbox", "subscription"])
+    .describe(
+      "mailbox: one of the mailbox's own calendars. subscription: a read-only calendar the mailbox owner subscribed to.",
+    ),
+  mailbox: z.string(),
+  name: z.string(),
+  color: z.string().nullable(),
+  is_default: z.boolean(),
+  read_only: z.boolean(),
+  blocks_time: z
+    .boolean()
+    .optional()
+    .describe("Subscriptions only. Whether its events take the owner's time by default."),
+  shows_titles: z
+    .boolean()
+    .optional()
+    .describe("Subscriptions only. When false, every event title is null."),
+  status: z
+    .enum(["pending", "active"])
+    .optional()
+    .describe("Subscriptions only. pending until the first successful refresh."),
+  events_ready: z
+    .boolean()
+    .optional()
+    .describe("Subscriptions only. Whether its events can be listed."),
+  last_synced_at: z
+    .string()
+    .nullable()
+    .optional()
+    .describe("Subscriptions only. When the last refresh succeeded."),
+  sync_failing: z
+    .boolean()
+    .optional()
+    .describe(
+      "Subscriptions only. True when the last refresh failed; the last good events are kept.",
+    ),
+});
+
+export const calendarsOutputSchema = z.object({ data: z.array(calendarSchema) });
 
 export const calendarInvitationOutcomeSchema = z.object({
   recipient: z.string(),
@@ -5829,8 +5759,8 @@ export const automationTestSchema = z.object({
 export const testAutomationInputSchema = z
   .object({
     id: idSchema,
-    mailbox_id: idSchema.describe("Mailbox that holds the message."),
-    message_id: noControlString(256, "message_id").min(1).describe("Inbox message ID."),
+    mailbox_id: idSchema.describe("Mailbox holding the message."),
+    message_id: noControlString(256, "message_id").min(1),
   })
   .strict();
 
@@ -5955,7 +5885,7 @@ export const calendarAvailabilityOutputSchema = z.object({
 const bookingSettingsSchema = z.object({
   accent: z
     .union([z.literal("ink"), z.string().regex(/^#[0-9a-fA-F]{6}$/)])
-    .describe('"ink" or a six-digit hex colour such as "#2563eb".'),
+    .describe('"ink" or a hex colour such as "#2563eb".'),
   corners: z.enum(["round", "soft", "square"]),
   show_badge: z.boolean(),
   embed_allowed_sites: z.array(z.string()).max(10),
@@ -6019,24 +5949,32 @@ const attendeeInputSchema = z.object({
   name: noControlString(255, "attendee name").optional(),
 });
 
-const mailboxAddressInputSchema = emailSchema.describe("The mailbox (calendar owner) address.");
+const mailboxAddressInputSchema = emailSchema;
 const calendarOperationKeySchema = z
   .string()
   .min(16)
   .max(200)
   .regex(/^[A-Za-z0-9._:-]+$/)
-  .describe("Stable retry key for this exact calendar mutation payload.");
+  .describe("Retry key for this exact payload.");
 const calendarRevisionSchema = z
   .string()
   .regex(/^[a-f0-9]{64}$/)
-  .describe("Revision originally read before updating the event.");
+  .describe("The event revision you last read.");
+
+export const listCalendarsInputSchema = z.object({
+  mailbox: mailboxAddressInputSchema,
+});
 
 export const listCalendarEventsInputSchema = paginationInputSchema.extend({
   mailbox: mailboxAddressInputSchema,
-  from: utcInstantSchema.describe("Start of the time range (UTC instant)."),
-  to: utcInstantSchema.describe("End of the time range (UTC instant)."),
-  expand: z.boolean().optional().describe("Expand recurring events into individual instances."),
-  calendar_id: calendarIdInputSchema.optional().describe("Restrict to a single calendar."),
+  from: utcInstantSchema,
+  to: utcInstantSchema,
+  expand: z.boolean().optional().describe("Expand recurring events into occurrences."),
+  calendar_id: calendarIdInputSchema
+    .optional()
+    .describe(
+      "A mailbox calendar or a subscribed calendar's xcal_ id. A subscribed calendar lists single occurrences and takes no q.",
+    ),
   q: z
     .string()
     .trim()
@@ -6044,40 +5982,35 @@ export const listCalendarEventsInputSchema = paginationInputSchema.extend({
     .max(200)
     .optional()
     .describe(
-      'Search text. Returns only events whose title, description, location or attendee names and addresses match. Ignores case and accents; every word must match the start of a word, so "boar" finds "Board". A recurring series matches on its own details; with expand, every occurrence of a matching series is returned. A new or edited event can take a few minutes to appear.',
+      "Matches title, description, location and attendees by word start. New edits can take minutes to appear.",
     ),
 });
 
 export const getCalendarEventInputSchema = z.object({
-  id: calendarEventIdInputSchema.describe("Calendar event ID."),
+  id: calendarEventIdInputSchema,
   mailbox: mailboxAddressInputSchema,
 });
 
 export const deleteCalendarEventInputSchema = z.object({
-  id: calendarEventIdInputSchema.describe("Calendar event ID."),
+  id: calendarEventIdInputSchema,
   mailbox: mailboxAddressInputSchema,
 });
 
 export const createCalendarEventInputSchema = z.object({
   mailbox: mailboxAddressInputSchema,
   operation_key: calendarOperationKeySchema.optional(),
-  send_invitations: z
-    .boolean()
-    .default(true)
-    .describe("Send invitations to attendees (default true)."),
-  calendar_id: calendarIdInputSchema
-    .optional()
-    .describe("Target calendar. Defaults to the default calendar."),
+  send_invitations: z.boolean().default(true).describe("Email invitations to attendees."),
+  calendar_id: calendarIdInputSchema.optional(),
   title: noControlString(1024, "title").min(1),
   invitation_language: calendarInvitationLanguageSchema.optional(),
-  start: localDateTimeSchema.describe("Local date-time; its zone is given by timezone."),
+  start: localDateTimeSchema.describe("Local YYYY-MM-DDTHH:MM:SS in timezone."),
   description: noControlString(32768, "description").optional(),
   timezone: ianaTimeZoneSchema
     .optional()
     .describe(
-      "IANA time zone. A timed event without one uses the calendar zone of the person behind the credential, then the organization default, then Etc/UTC.",
+      "Defaults to the credential owner's calendar zone, then the organization's, then Etc/UTC.",
     ),
-  duration: isoDurationSchema.optional().describe("ISO 8601 duration, e.g. PT1H."),
+  duration: isoDurationSchema.optional().describe("ISO 8601, such as PT1H."),
   all_day: z.boolean().optional(),
   location: noControlString(1024, "location").optional(),
   video_url: z.string().max(2048).optional(),
@@ -6092,14 +6025,11 @@ export const createCalendarEventInputSchema = z.object({
 });
 
 export const updateCalendarEventInputSchema = z.object({
-  id: calendarEventIdInputSchema.describe("Calendar event ID."),
+  id: calendarEventIdInputSchema,
   mailbox: mailboxAddressInputSchema,
   operation_key: calendarOperationKeySchema.optional(),
   expected_revision: calendarRevisionSchema.optional(),
-  send_guest_updates: z
-    .boolean()
-    .default(true)
-    .describe("Send scheduling updates to attendees (default true)."),
+  send_guest_updates: z.boolean().default(true).describe("Email scheduling updates to attendees."),
   title: noControlString(1024, "title").min(1).optional(),
   invitation_language: calendarInvitationLanguageSchema.optional(),
   description: noControlString(32768, "description").nullish(),
@@ -6121,20 +6051,20 @@ export const updateCalendarEventInputSchema = z.object({
 
 export const calendarAvailabilityInputSchema = z.object({
   mailbox: mailboxAddressInputSchema,
-  from: utcInstantSchema.describe("Start of the range (UTC instant)."),
-  to: utcInstantSchema.describe("End of the range (UTC instant)."),
-  duration: z.number().int().min(5).max(480).default(30).describe("Meeting length in minutes."),
-  interval: z.number().int().min(5).max(480).optional().describe("Step between slot starts."),
+  from: utcInstantSchema,
+  to: utcInstantSchema,
+  duration: z.number().int().min(5).max(480).default(30).describe("Minutes."),
+  interval: z.number().int().min(5).max(480).optional().describe("Minutes between slot starts."),
   timezone: ianaTimeZoneSchema
     .optional()
     .describe(
-      "Zone the window is defined in. Defaults to the calendar zone of the person behind the credential, then the organization default, then Etc/UTC.",
+      "Zone of the window. Defaults to the credential owner's calendar zone, then the organization's, then Etc/UTC.",
     ),
   days: z
     .array(z.number().int().min(0).max(6))
     .max(7)
     .optional()
-    .describe("Weekdays offered, 0=Sunday..6=Saturday (default Mon-Fri)."),
+    .describe("0 = Sunday. Default Monday to Friday."),
   window_start: z.number().int().min(0).max(1440).optional().describe("Minutes from midnight."),
   window_end: z.number().int().min(0).max(1440).optional().describe("Minutes from midnight."),
   buffer: z.number().int().min(0).max(240).optional(),
@@ -6142,24 +6072,20 @@ export const calendarAvailabilityInputSchema = z.object({
 });
 
 export const listBookingPagesInputSchema = paginationInputSchema;
-export const bookingPageByIdInputSchema = z.object({ id: idSchema.describe("Booking page ID.") });
+export const bookingPageByIdInputSchema = z.object({ id: idSchema });
 export const getBookingPageSlotsInputSchema = z.object({
-  id: idSchema.describe("Booking page ID."),
-  from: utcInstantSchema.optional().describe("Start of the window (UTC instant). Defaults to now."),
+  id: idSchema,
+  from: utcInstantSchema.optional().describe("Defaults to now."),
   to: utcInstantSchema
     .optional()
-    .describe(
-      "End of the window (UTC instant). Defaults to the end of the page's booking horizon. At most 62 days after from.",
-    ),
+    .describe("Defaults to the end of the booking horizon. At most 62 days after from."),
   duration: z
     .number()
     .int()
     .min(5)
     .max(480)
     .optional()
-    .describe(
-      "Meeting length in minutes. Must be one the page offers (duration_minutes or one of duration_options). Defaults to duration_minutes.",
-    ),
+    .describe("A length the page offers. Defaults to duration_minutes."),
 });
 
 const bookingSlugSchema = z
@@ -6175,41 +6101,30 @@ const bookingPageQuestionInputSchema = z.object({
     .max(40)
     .regex(/^[A-Za-z0-9_-]+$/, "Question id must be 1-40 characters of [A-Za-z0-9_-].")
     .optional()
-    .describe(
-      "Omit for a new question and Shipmail gives it one. Keep an existing question's id to keep it.",
-    ),
-  label: noControlString(120, "label").min(1).describe("The question as visitors see it."),
+    .describe("Omit for a new question."),
+  label: noControlString(120, "label").min(1),
   type: z
     .enum(BOOKING_PAGE_QUESTION_TYPES)
-    .describe("text (up to 500 characters), long_text (up to 2000) or phone."),
-  required: z.boolean().optional().describe("Visitors must answer it. Defaults to false."),
+    .describe("text (500 characters), long_text (2000) or phone."),
+  required: z.boolean().optional().describe("Default false."),
 });
 
 const minuteOfDaySchema = z.number().int().min(0).max(1440);
 
 const bookingPageTimeIntervalInputSchema = z.object({
-  start_minutes: minuteOfDaySchema.max(1439).describe("Minutes after midnight, 0-1439."),
-  end_minutes: minuteOfDaySchema.min(1).describe("Minutes after midnight, 1-1440. After start."),
+  start_minutes: minuteOfDaySchema.max(1439).describe("Minutes after midnight."),
+  end_minutes: minuteOfDaySchema.min(1),
 });
 
 const bookingPageSchedulingInputShape = {
-  duration_options: z
-    .array(z.number().int().min(5).max(480))
-    .max(6)
-    .optional()
-    .describe(
-      "Lengths in minutes a visitor can choose, up to 6 unique values. duration_minutes, the default, must be one of them. [] offers duration_minutes only.",
-    ),
+  duration_options: z.array(z.number().int().min(5).max(480)).max(6).optional(),
   weekly_hours: z
     .array(
       bookingPageTimeIntervalInputSchema.extend({
-        day: z.number().int().min(0).max(6).describe("0 = Sunday ... 6 = Saturday."),
+        day: z.number().int().min(0).max(6).describe("0 = Sunday."),
       }),
     )
-    .nullish()
-    .describe(
-      "Open intervals per weekday, up to 4 per day and not overlapping, so a day can have breaks. Wins over availability_days and the window fields, which Shipmail derives from it.",
-    ),
+    .nullish(),
   date_overrides: z
     .array(
       z.object({
@@ -6219,54 +6134,56 @@ const bookingPageSchedulingInputShape = {
       }),
     )
     .max(100)
-    .optional()
-    .describe(
-      "Time off and special hours, dates in the page's timezone. Empty intervals means unavailable on those dates; otherwise they replace that day's weekly hours. Entries must not overlap and span at most 366 days.",
-    ),
-  max_bookings_per_day: z
-    .number()
-    .int()
-    .min(1)
-    .max(100)
-    .nullish()
-    .describe("Most bookings per day, in the page's timezone. Null means no cap."),
-  max_bookings_per_week: z
-    .number()
-    .int()
-    .min(1)
-    .max(100)
-    .nullish()
-    .describe("Most bookings per week (Monday to Sunday). Null means no cap."),
+    .optional(),
+  max_bookings_per_day: z.number().int().min(1).max(100).nullish(),
+  max_bookings_per_week: z.number().int().min(1).max(100).nullish(),
   reminder_minutes_before: z
     .union([z.literal(BOOKING_PAGE_REMINDER_MINUTES), bookingReminderOffsetsSchema])
     .nullish()
-    .describe(
-      "Email the person who booked at up to three distinct offsets of 5 to 10080 minutes before the start. An empty array or null turns reminders off.",
-    ),
+    .describe("[] or null turns reminders off."),
   follow_up_minutes_after: z
     .literal(BOOKING_PAGE_FOLLOW_UP_MINUTES)
     .nullish()
-    .describe(
-      "Email the person who booked this many minutes after the end: 60 or 1440. Requires follow_up_message. Null turns it off.",
-    ),
-  follow_up_message: z
-    .string()
-    .max(2000)
-    .nullish()
-    .describe("The follow-up email's text, up to 2000 characters."),
+    .describe("null turns it off."),
+  follow_up_message: z.string().max(2000).nullish().describe("Up to 2000 characters."),
 };
+
+const describedBookingPageSchedulingInputShape = {
+  ...bookingPageSchedulingInputShape,
+  duration_options: bookingPageSchedulingInputShape.duration_options.describe(
+    "Unique lengths visitors can choose; must include duration_minutes. [] offers duration_minutes only.",
+  ),
+  weekly_hours: bookingPageSchedulingInputShape.weekly_hours.describe(
+    "Up to 4 non-overlapping intervals per day. Wins over availability_days and the window fields.",
+  ),
+  date_overrides: bookingPageSchedulingInputShape.date_overrides.describe(
+    "Replaces every override; [] clears them. Dates in the page's timezone. Empty intervals closes those dates; otherwise they replace that day's weekly hours. No overlaps; span at most 366 days.",
+  ),
+  max_bookings_per_day: bookingPageSchedulingInputShape.max_bookings_per_day.describe(
+    "In the page's timezone. null: no cap.",
+  ),
+  max_bookings_per_week: bookingPageSchedulingInputShape.max_bookings_per_week.describe(
+    "Monday to Sunday. null: no cap.",
+  ),
+  reminder_minutes_before: bookingPageSchedulingInputShape.reminder_minutes_before.describe(
+    "Up to 3 distinct offsets of 5 to 10080 minutes before the start. [] or null turns reminders off.",
+  ),
+  follow_up_minutes_after: bookingPageSchedulingInputShape.follow_up_minutes_after.describe(
+    "Emails the booker this long after the end: 60 or 1440. Requires a saved or supplied follow_up_message. null turns it off.",
+  ),
+} as const;
 
 export const createBookingPageInputSchema = z.object({
   name: noControlString(120, "name").min(1),
   mailbox: mailboxAddressInputSchema,
   slug: bookingSlugSchema,
-  duration_minutes: z.number().int().min(5).max(480).describe("The default meeting length."),
+  duration_minutes: z.number().int().min(5).max(480).describe("Default meeting length."),
   availability_days: z
     .array(z.number().int().min(0).max(6))
     .min(1)
     .max(7)
     .optional()
-    .describe("Required without weekly_hours. 0 = Sunday ... 6 = Saturday."),
+    .describe("Required without weekly_hours. 0 = Sunday."),
   window_start_minutes: z
     .number()
     .int()
@@ -6285,7 +6202,7 @@ export const createBookingPageInputSchema = z.object({
   lock_timezone: z
     .boolean()
     .optional()
-    .describe("Show every visitor times in the page's timezone instead of their own."),
+    .describe("Show times in the page's timezone, not the visitor's."),
   description: noControlString(2000, "description").nullish(),
   buffer_minutes: z.number().int().min(0).max(240).optional(),
   minimum_notice_minutes: z.number().int().min(0).optional(),
@@ -6293,35 +6210,29 @@ export const createBookingPageInputSchema = z.object({
   conferencing_provider: z
     .enum(CONFERENCING_PROVIDER_IDS)
     .nullish()
-    .describe(
-      "Opt-in meeting provider. It must already be connected to the page's mailbox. Null means no meeting link.",
-    ),
+    .describe("Must be connected to the mailbox."),
   active: z.boolean().optional(),
   notify_host: z
     .boolean()
     .optional()
-    .describe(
-      "Email the page's mailbox when a visitor books, reschedules or cancels through the page or its links. Defaults to true.",
-    ),
+    .describe("Email the mailbox when a visitor books, reschedules or cancels. Default true."),
   require_email_verification: z
     .boolean()
     .optional()
     .describe(
-      "Visitors enter a 6-digit code sent to their email before the booking is made. Stops fake and mistyped bookings. Applies to the page and its one-off links. Defaults to false.",
+      "Visitors confirm an emailed 6-digit code before booking. Covers the page and its one-off links. Default false.",
     ),
   questions: z
     .array(bookingPageQuestionInputSchema)
     .max(10)
     .optional()
-    .describe(
-      "Up to 10 extra questions visitors answer after their name and email. Defaults to none.",
-    ),
-  ...bookingPageSchedulingInputShape,
+    .describe("Extra questions after name and email."),
+  ...describedBookingPageSchedulingInputShape,
   idempotency_key: idempotencyKeySchema,
 });
 
 export const updateBookingPageInputSchema = z.object({
-  id: idSchema.describe("Booking page ID."),
+  id: idSchema,
   name: noControlString(120, "name").min(1).optional(),
   mailbox: mailboxAddressInputSchema.optional(),
   slug: bookingSlugSchema.optional(),
@@ -6330,10 +6241,7 @@ export const updateBookingPageInputSchema = z.object({
   window_start_minutes: z.number().int().min(0).max(1440).optional(),
   window_end_minutes: z.number().int().min(0).max(1440).optional(),
   timezone: ianaTimeZoneSchema.optional(),
-  lock_timezone: z
-    .boolean()
-    .optional()
-    .describe("Show every visitor times in the page's timezone instead of their own."),
+  lock_timezone: z.boolean().optional(),
   description: noControlString(2000, "description").nullish(),
   buffer_minutes: z.number().int().min(0).max(240).optional(),
   minimum_notice_minutes: z.number().int().min(0).optional(),
@@ -6341,65 +6249,49 @@ export const updateBookingPageInputSchema = z.object({
   conferencing_provider: z
     .enum(CONFERENCING_PROVIDER_IDS)
     .nullish()
-    .describe(
-      "Opt-in meeting provider. It must already be connected to the page's mailbox. Set null to stop creating meeting links.",
-    ),
+    .describe("Must be connected to the mailbox."),
   active: z.boolean().optional(),
-  notify_host: z
-    .boolean()
-    .optional()
-    .describe(
-      "Email the page's mailbox when a visitor books, reschedules or cancels through the page or its links.",
-    ),
-  require_email_verification: z
-    .boolean()
-    .optional()
-    .describe(
-      "Visitors enter a 6-digit code sent to their email before the booking is made. Applies to the page and its one-off links.",
-    ),
+  notify_host: z.boolean().optional(),
+  require_email_verification: z.boolean().optional(),
   questions: z
     .array(bookingPageQuestionInputSchema)
     .max(10)
     .optional()
-    .describe(
-      "Replaces the whole list of extra questions (up to 10). Keep a question's id to keep it; send [] to remove them all.",
-    ),
-  ...bookingPageSchedulingInputShape,
+    .describe("Replaces the whole list. Keep a question's id to keep it; [] removes all."),
+  ...describedBookingPageSchedulingInputShape,
   idempotency_key: idempotencyKeySchema,
 });
 
 export const listBookingLinksInputSchema = paginationInputSchema.extend({
-  status: z.enum(BOOKING_LINK_STATUSES).optional().describe("Only links in this state."),
+  status: z.enum(BOOKING_LINK_STATUSES).optional(),
 });
-export const bookingLinkByIdInputSchema = z.object({ id: idSchema.describe("Booking link ID.") });
+export const bookingLinkByIdInputSchema = z.object({ id: idSchema });
 export const revokeBookingLinkInputSchema = bookingLinkByIdInputSchema.extend({
   idempotency_key: idempotencyKeySchema,
 });
 
 const bookingLinkRangeInputSchema = z.object({
-  start: utcInstantSchema.describe("Range start (UTC instant)."),
-  end: utcInstantSchema.describe("Range end (UTC instant), after start."),
+  start: utcInstantSchema,
+  end: utcInstantSchema.describe("After start."),
 });
+const BOOKING_LINK_RANGES_DESCRIPTION =
+  "Each starts in the future, lasts at least duration_minutes and ends within 90 days.";
 const bookingLinkRangesInputSchema = z
   .array(bookingLinkRangeInputSchema)
   .min(1)
   .max(50)
-  .describe(
-    "Times visitors can book inside. Each must start in the future, be at least duration_minutes long, and end within 90 days.",
-  );
+  .describe(BOOKING_LINK_RANGES_DESCRIPTION);
 const bookingLinkMaxBookingsSchema = z
   .number()
   .int()
   .min(1)
   .max(100)
   .nullable()
-  .describe("The link stops taking bookings after this many. Null means unlimited.");
+  .describe("Bookings before the link closes. null: unlimited.");
 const bookingLinkSourcePageSchema = idSchema
   .nullable()
-  .describe("Booking page whose weekly hours the link offers when it has no offered_ranges.");
-const bookingLinkExpiresAtSchema = utcInstantSchema
-  .nullable()
-  .describe("A future time after which the link takes no bookings. Null means it never expires.");
+  .describe("Booking page whose weekly hours apply without offered_ranges.");
+const bookingLinkExpiresAtSchema = utcInstantSchema.nullable().describe("null: never expires.");
 
 export const createBookingLinkInputSchema = z.object({
   name: noControlString(120, "name").min(1),
@@ -6414,18 +6306,16 @@ export const createBookingLinkInputSchema = z.object({
   conferencing_provider: z
     .enum(CONFERENCING_PROVIDER_IDS)
     .nullish()
-    .describe(
-      "Opt-in meeting provider. It must already be connected to the link's mailbox. Null means no meeting link.",
-    ),
+    .describe("Must be connected to the mailbox."),
   max_bookings: bookingLinkMaxBookingsSchema
     .optional()
-    .describe("The link stops taking bookings after this many. Default 1. Null means unlimited."),
+    .describe("Bookings before the link closes. Default 1. null: unlimited."),
   expires_at: bookingLinkExpiresAtSchema.optional(),
   idempotency_key: idempotencyKeySchema,
 });
 
 export const updateBookingLinkInputSchema = z.object({
-  id: idSchema.describe("Booking link ID."),
+  id: idSchema,
   name: noControlString(120, "name").min(1).optional(),
   mailbox: mailboxAddressInputSchema.optional(),
   duration_minutes: z.number().int().min(5).max(480).optional(),
@@ -6434,7 +6324,7 @@ export const updateBookingLinkInputSchema = z.object({
     .nullable()
     .optional()
     .describe(
-      "Replace the offered times. Null drops them, so the link offers the weekly hours of its source page.",
+      `Replaces every range, so include the ones to keep. ${BOOKING_LINK_RANGES_DESCRIPTION} null drops them, so the link offers its source page's weekly hours.`,
     ),
   source_page_id: bookingLinkSourcePageSchema.optional(),
   description: noControlString(2000, "description").nullish(),
@@ -6443,9 +6333,7 @@ export const updateBookingLinkInputSchema = z.object({
   conferencing_provider: z
     .enum(CONFERENCING_PROVIDER_IDS)
     .nullish()
-    .describe(
-      "Opt-in meeting provider. It must already be connected to the link's mailbox. Set null to stop creating meeting links.",
-    ),
+    .describe("Must be connected to the mailbox."),
   max_bookings: bookingLinkMaxBookingsSchema.optional(),
   expires_at: bookingLinkExpiresAtSchema.optional(),
   idempotency_key: idempotencyKeySchema,
@@ -6488,57 +6376,42 @@ export const welcomeSequenceOutputSchema = z.object({ welcome_sequence: welcomeS
 export const welcomeStepOutputSchema = z.object({ welcome_step: welcomeStepSchema });
 
 export const getWelcomeSequenceInputSchema = z.object({
-  audience_id: idSchema.describe("Audience ID."),
+  audience_id: idSchema,
 });
 
 export const updateWelcomeSequenceInputSchema = getWelcomeSequenceInputSchema.extend({
   enabled: z
     .boolean()
     .describe(
-      "true starts sending the sequence to readers who subscribe from now on (or confirm, with double opt-in) and resumes a paused sequence. false stops it; readers mid-sequence get nothing more.",
+      "true sends it to new subscribers and resumes it. false stops it; readers mid-sequence get nothing more.",
     ),
   idempotency_key: idempotencyKeySchema,
 });
 
 const welcomeStepFieldsInputSchema = {
-  subject: noControlString(200, "subject").min(1).describe("Email subject line."),
+  subject: noControlString(200, "subject").min(1),
   preview_text: noControlString(240, "preview_text").nullish(),
-  blocks: z
-    .array(newsletterBlockInputSchema)
-    .min(1)
-    .max(200)
-    .optional()
-    .describe(NEWSLETTER_BLOCKS_DESCRIPTION),
-  content_markdown: z
-    .string()
-    .max(100_000)
-    .optional()
-    .describe(
-      "The body as Markdown, instead of blocks. Converted to blocks on the server; a callout is a ':::callout' line, the text, then a ':::' line.",
-    ),
-  wait_minutes: z
-    .number()
-    .int()
-    .min(0)
-    .max(525_600)
-    .optional()
-    .describe(
-      "Minutes after the previous email, or after the subscribe for the first email. 0 sends it right away.",
-    ),
-  condition: z
-    .enum(["clicked", "not_clicked"])
-    .nullable()
-    .optional()
-    .describe(
-      "Which readers get this email, judged when it comes due. clicked: readers who clicked a link in an earlier welcome email of the audience. not_clicked: readers who have not. null: everyone (the default). A reader left out skips the email, and the next email's wait counts from the last email they got. Clicks count only on emails sent with track_engagement on; setting a condition turns it on for the emails before that step. A not_clicked step right after a clicked step goes to exactly the readers that one left out, so the pair sends each reader exactly one of them; other not_clicked steps read clicks again, so reminders stop at the first click.",
-    ),
+  blocks: z.array(newsletterBlockInputSchema).min(1).max(200).optional(),
+  content_markdown: z.string().max(100_000).optional(),
+  wait_minutes: z.number().int().min(0).max(525_600).optional(),
+  condition: z.enum(["clicked", "not_clicked"]).nullable().optional(),
   sender_identity_id: idSchema
     .optional()
-    .describe("Sender identity ID. Defaults to the organization's default sender."),
+    .describe("Defaults to the organization's default sender."),
   track_engagement: z.boolean().optional(),
   add_utm_tags: z.boolean().optional(),
   styling_mode: z.enum(NEWSLETTER_STYLING_MODES).optional(),
 } as const;
+
+const welcomeBodyInputSchema = {
+  blocks: welcomeStepFieldsInputSchema.blocks.describe(NEWSLETTER_BLOCKS_DESCRIPTION),
+  content_markdown: welcomeStepFieldsInputSchema.content_markdown.describe(
+    "Markdown that replaces blocks: send it without them. Callout: a ':::callout' line, the text, a ':::' line.",
+  ),
+} as const;
+
+const WELCOME_CONDITION_DESCRIPTION =
+  "clicked: readers who clicked a link in an earlier welcome email; not_clicked: the others; null (default): everyone. A skipped reader's next wait counts from their last email. Turns on track_engagement for earlier steps. A not_clicked step right after a clicked one gets the readers it skipped.";
 
 function hasOneWelcomeBodySource(value: {
   readonly blocks?: readonly unknown[] | undefined;
@@ -6548,7 +6421,15 @@ function hasOneWelcomeBodySource(value: {
 }
 
 export const createWelcomeStepInputSchema = getWelcomeSequenceInputSchema
-  .extend({ ...welcomeStepFieldsInputSchema, idempotency_key: idempotencyKeySchema })
+  .extend({
+    ...welcomeStepFieldsInputSchema,
+    ...welcomeBodyInputSchema,
+    wait_minutes: welcomeStepFieldsInputSchema.wait_minutes.describe(
+      "After the previous email, or after subscribing for the first. 0 sends at once.",
+    ),
+    condition: welcomeStepFieldsInputSchema.condition.describe(WELCOME_CONDITION_DESCRIPTION),
+    idempotency_key: idempotencyKeySchema,
+  })
   .refine((value) => Boolean(value.blocks?.length || value.content_markdown?.trim()), {
     message: "Provide blocks or content_markdown.",
   })
@@ -6556,14 +6437,13 @@ export const createWelcomeStepInputSchema = getWelcomeSequenceInputSchema
 
 export const updateWelcomeStepInputSchema = getWelcomeSequenceInputSchema
   .extend({
-    step_id: idSchema.describe("Welcome step ID (nwswstp_...)."),
+    step_id: idSchema,
     subject: welcomeStepFieldsInputSchema.subject.optional(),
     preview_text: welcomeStepFieldsInputSchema.preview_text,
-    blocks: welcomeStepFieldsInputSchema.blocks,
-    content_markdown: welcomeStepFieldsInputSchema.content_markdown,
+    ...welcomeBodyInputSchema,
     wait_minutes: welcomeStepFieldsInputSchema.wait_minutes,
-    condition: welcomeStepFieldsInputSchema.condition,
-    sender_identity_id: welcomeStepFieldsInputSchema.sender_identity_id,
+    condition: welcomeStepFieldsInputSchema.condition.describe(WELCOME_CONDITION_DESCRIPTION),
+    sender_identity_id: idSchema.optional(),
     track_engagement: welcomeStepFieldsInputSchema.track_engagement,
     add_utm_tags: welcomeStepFieldsInputSchema.add_utm_tags,
     styling_mode: welcomeStepFieldsInputSchema.styling_mode,
@@ -6572,7 +6452,7 @@ export const updateWelcomeStepInputSchema = getWelcomeSequenceInputSchema
   .refine(hasOneWelcomeBodySource, { message: "Provide only one of blocks or content_markdown." });
 
 export const deleteWelcomeStepInputSchema = getWelcomeSequenceInputSchema.extend({
-  step_id: idSchema.describe("Welcome step ID (nwswstp_...)."),
+  step_id: idSchema,
   idempotency_key: idempotencyKeySchema,
 });
 
@@ -6603,7 +6483,13 @@ const newsletterFlowHrefSchema = z.strictObject({
   value: z.string().min(1).max(8192),
 });
 const newsletterFlowTriggerSchema = z.discriminatedUnion("kind", [
-  z.strictObject({ kind: z.literal("subscribed") }),
+  z.strictObject({
+    kind: z.literal("subscribed"),
+    source: signupSourceSchema
+      .nullable()
+      .optional()
+      .describe("Only signups with this source. Omit for all."),
+  }),
   z.strictObject({
     kind: z.literal("link_clicked"),
     newsletterId: newsletterFlowEmailIdSchema.nullable(),
@@ -6662,6 +6548,20 @@ const newsletterFlowStepSchema = z.discriminatedUnion("kind", [
         "Where both paths continue once they run out. Null continues at the then of the next condition out, or finishes the run.",
       ),
   }),
+  z.strictObject({
+    kind: z.literal("set_field"),
+    key: segmentMergeFieldKeySchema.describe("A custom field in the flow's audience."),
+    value: z
+      .string()
+      .trim()
+      .min(1)
+      .max(500)
+      .regex(/^[^\r\n]+$/)
+      .refine((value) => !value.includes("\0") && !/[\uD800-\uDFFF]/u.test(value))
+      .nullable()
+      .describe("Null clears the field."),
+    next: newsletterFlowStepIdSchema.nullable(),
+  }),
   z.strictObject({ kind: z.literal("exit") }).describe("Ends the run on its path."),
 ]);
 
@@ -6671,7 +6571,7 @@ export const newsletterFlowGraphSchema = z.strictObject({
   steps: z
     .record(newsletterFlowStepIdSchema, newsletterFlowStepSchema)
     .describe(
-      "Up to 100 steps and 50 emails. Each step is reached from first at exactly one place through next, yes, no and then, so paths cannot cycle and a then step cannot sit on one of its condition's paths. An email can occur once.",
+      "Up to 100 steps and 50 emails. Each step is reached from first exactly once via next, yes, no or then: no cycles, and a then step is off its condition's paths. Each email once.",
     ),
 });
 
@@ -6784,10 +6684,14 @@ const newsletterFlowEmailFields = {
   styling_mode: welcomeStepFieldsInputSchema.styling_mode,
 } as const;
 export const createNewsletterFlowEmailInputSchema = newsletterFlowMutationInputSchema
-  .extend(newsletterFlowEmailFields)
+  .extend({ ...newsletterFlowEmailFields, ...welcomeBodyInputSchema })
   .refine(hasOneWelcomeBodySource, { message: "Provide only one of blocks or content_markdown." });
 export const updateNewsletterFlowEmailInputSchema = newsletterFlowMutationInputSchema
-  .extend({ newsletter_id: newsletterFlowEmailIdSchema, ...newsletterFlowEmailFields })
+  .extend({
+    newsletter_id: newsletterFlowEmailIdSchema,
+    ...newsletterFlowEmailFields,
+    ...welcomeBodyInputSchema,
+  })
   .refine(hasOneWelcomeBodySource, { message: "Provide only one of blocks or content_markdown." });
 export const getNewsletterFlowStatsInputSchema = newsletterFlowByIdInputSchema.extend({
   version_id: newsletterFlowVersionIdSchema.optional(),

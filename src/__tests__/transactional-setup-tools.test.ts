@@ -233,7 +233,7 @@ describe("transactional setup MCP tools", () => {
         tool: "shipmail_verify_transactional_domain",
         scope: "domains:write",
         group: "domain_admin",
-        effect: "local_write",
+        effect: "destructive",
       },
       {
         tool: "shipmail_delete_transactional_domain",
@@ -251,7 +251,7 @@ describe("transactional setup MCP tools", () => {
         tool: "shipmail_create_transactional_sender",
         scope: "mailboxes:write",
         group: "mailbox_admin",
-        effect: "local_write",
+        effect: "destructive",
       },
       {
         tool: "shipmail_get_transactional_sender",
@@ -263,7 +263,7 @@ describe("transactional setup MCP tools", () => {
         tool: "shipmail_update_transactional_sender",
         scope: "mailboxes:write",
         group: "mailbox_admin",
-        effect: "local_write",
+        effect: "destructive",
       },
     ]);
   });

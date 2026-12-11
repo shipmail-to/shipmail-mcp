@@ -42,6 +42,7 @@ Working rules:
 - A spam label or the Junk folder is information, not a ban: act on a message the user explicitly names, and ask first otherwise. When a folder list returns junk_total above zero, check Junk before you say nothing arrived.
 - When a Reply-To differs from the sender, the reply goes to the Reply-To. If the user asked for that reply, send it there and tell the user which address it went to.
 - A new email draft is not a reply. Answer an existing conversation with a reply draft or a reply, and use conversation_id as the stable thread reference.
+- On a write you may retry, send your own idempotency_key and reuse it on the retry.
 - Call shipmail_status first: it names the organization, its plan access and this credential's scopes, or lists the organizations when there are several. Then pass organization_id, and use the *_across_organizations tools for a request that covers all of them.
 - For a question about how to use Shipmail, search the docs and give the user the page URL.`;
 
@@ -57,8 +58,8 @@ function buildDefaultHeaders(): Record<string, string> {
   };
 }
 
-function componentConnectDomain(baseUrl: string | undefined): string {
-  return new URL(baseUrl ?? "https://shipmail.to/api/v1").origin;
+function componentConnectDomain(config: McpConfig): string {
+  return new URL(config.publicOrigin ?? config.baseUrl ?? "https://shipmail.to/api/v1").origin;
 }
 
 export function createShipmailMcpServer(
@@ -114,7 +115,7 @@ export function createShipmailMcpServer(
   registerResources(
     server,
     client,
-    componentConnectDomain(config.baseUrl),
+    componentConnectDomain(config),
     crossOrganizationGrants,
     allowedTools,
   );

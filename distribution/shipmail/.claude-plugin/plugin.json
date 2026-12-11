@@ -1,7 +1,7 @@
 {
   "displayName": "Shipmail",
   "name": "shipmail",
-  "version": "0.9.16",
+  "version": "0.9.17",
   "description": "Modern email for your business. Inboxes, calendars, newsletters, bookings and an AI assistant, plus transactional email and an API for your agents, all in one subscription.",
   "author": {
     "name": "Shipmail",
@@ -13,7 +13,6 @@
   "supportUrl": "https://shipmail.to/support",
   "documentationUrl": "https://shipmail.to/docs/mcp",
   "termsOfServiceUrl": "https://shipmail.to/terms",
-  "icon": "./assets/shipmail-mark.svg",
   "repository": "https://github.com/shipmail-to/shipmail-mcp",
   "license": "MIT",
   "keywords": [

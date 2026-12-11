@@ -16,11 +16,74 @@
     }
   ],
   "paths": {
+    "/calendar/calendars": {
+      "get": {
+        "operationId": "listCalendars",
+        "summary": "List calendars",
+        "description": "List the calendars of one mailbox: its own calendars (kind mailbox), then the calendars its owner subscribed to by address (kind subscription). The owner is the member whose sign-in email is the mailbox address, or the only member of a one-person organization. Subscriptions are listed only for a credential that acts for that owner through an account sign-in: an API key the owner created, or a connection the owner approved. Other credentials see the mailbox calendars only. Subscriptions are read-only and their address is never returned.",
+        "tags": ["Calendar"],
+        "x-rate-limit-tier": "read",
+        "x-scope": "calendar:read",
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "oauth2": ["calendar:read"]
+          }
+        ],
+        "parameters": [
+          {
+            "name": "mailbox",
+            "in": "query",
+            "required": true,
+            "description": "The mailbox (calendar owner) address.",
+            "schema": {
+              "type": "string",
+              "format": "email"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/ShipmailOrganization"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The mailbox's calendars, then its owner's subscribed calendars.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": ["data"],
+                  "properties": {
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/Calendar"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFoundError"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimitError"
+          }
+        }
+      }
+    },
     "/calendar/events": {
       "get": {
         "operationId": "listCalendarEvents",
         "summary": "List calendar events",
-        "description": "List events in a time range for one mailbox's calendar. Set expand=true to return recurring events as individual instances. A range that holds too many events to page through returns 422; narrow from and to.",
+        "description": "List events in a time range for one mailbox's calendar. Set expand=true to return recurring events as individual instances. A range that holds too many events to page through returns 422; narrow from and to. With calendar_id set to a subscribed calendar (an xcal_ id from GET /calendar/calendars), the list reads that calendar only: every event is a single occurrence (expand has no effect), ordered by start, with all-day events placed at 00:00 UTC; q is refused with 422, a cursor from another calendar is refused with 422, and a subscription the credential may not read returns 404, exactly like one that does not exist. Events of a subscribed calendar come from its last successful refresh, never from the calendar itself: Shipmail keeps events from 1 day before that refresh (30 days when the calendar shows titles) through 366 days after it, and refreshes a calendar about every 5 minutes when it takes time and about every 30 minutes when it is only shown.",
         "tags": ["Calendar"],
         "x-rate-limit-tier": "read",
         "x-scope": "calendar:read",
@@ -74,7 +137,7 @@
           {
             "name": "calendar_id",
             "in": "query",
-            "description": "Restrict to a single calendar.",
+            "description": "Restrict to a single calendar: one of the mailbox's own calendars, or a subscribed calendar's xcal_ id.",
             "schema": {
               "type": "string"
             }
@@ -208,6 +271,7 @@
       "get": {
         "operationId": "getCalendarEvent",
         "summary": "Get a calendar event",
+        "description": "An xevt_ id is an occurrence of a subscribed calendar. It is returned only to a credential that may read the owner's subscriptions; otherwise it is 404, like an unknown id.",
         "tags": ["Calendar"],
         "x-rate-limit-tier": "read",
         "x-scope": "calendar:read",
@@ -259,7 +323,7 @@
       "patch": {
         "operationId": "updateCalendarEvent",
         "summary": "Update a calendar event",
-        "description": "Changes a whole event. An occurrence id from a list with expand=true is refused with 422; use the series id from a list without expand.",
+        "description": "Changes a whole event. An occurrence id from a list with expand=true is refused with 422; use the series id from a list without expand. An event of a subscribed calendar (an xevt_ id) is read-only and refused with 422.",
         "tags": ["Calendar"],
         "x-rate-limit-tier": "write",
         "x-scope": "calendar:write",
@@ -311,7 +375,7 @@
       "delete": {
         "operationId": "deleteCalendarEvent",
         "summary": "Delete a calendar event",
-        "description": "Deletes a whole event. An occurrence id from a list with expand=true is refused with 422; use the series id from a list without expand.",
+        "description": "Deletes a whole event. An occurrence id from a list with expand=true is refused with 422; use the series id from a list without expand. An event of a subscribed calendar (an xevt_ id) is read-only and refused with 422.",
         "tags": ["Calendar"],
         "x-rate-limit-tier": "write",
         "x-scope": "calendar:write",
@@ -358,7 +422,7 @@
       "get": {
         "operationId": "getCalendarAvailability",
         "summary": "Get open availability",
-        "description": "Compute open meeting slots for one mailbox from its own calendar, with the duration, weekly hours and timezone you pass. Derived app-side (not a cross-user free/busy lookup). It does not read a booking page: timezone defaults to the calendar time zone of the person behind the credential, then the organization's default_timezone, then Etc/UTC (before November 2026, always Etc/UTC), and every other setting to the defaults below, so its slots can differ from a booking page's. To get the slots a booking page offers, use GET /booking-pages/{id}/slots.",
+        "description": "Compute open meeting slots for one mailbox from its own calendar and the busy times of the calendars its owner subscribed to, with the duration, weekly hours and timezone you pass. Derived app-side (not a cross-user free/busy lookup). It does not read a booking page: timezone defaults to the calendar time zone of the person behind the credential, then the organization's default_timezone, then Etc/UTC (before November 2026, always Etc/UTC), and every other setting to the defaults below, so its slots can differ from a booking page's. To get the slots a booking page offers, use GET /booking-pages/{id}/slots. Subscribed calendars count for any credential with access to the mailbox, as busy times only, except a connection made with the mailbox's password, which reads the mailbox calendar only. An event the owner marked free does not count, and one the owner chose to block counts even when its calendar does not block time. A subscribed calendar counts from its last successful refresh, and one never read yet (status pending) adds no busy time. If the stored busy times cannot be read, the request fails rather than leaving them out.",
         "tags": ["Calendar"],
         "x-rate-limit-tier": "read",
         "x-scope": "calendar:read",
@@ -2711,6 +2775,9 @@
           "204": {
             "description": "Mailbox deleted."
           },
+          "403": {
+            "$ref": "#/components/responses/OwnerLoginMailboxAuthorizationError"
+          },
           "404": {
             "$ref": "#/components/responses/NotFoundError"
           },
@@ -2763,6 +2830,9 @@
                 }
               }
             }
+          },
+          "403": {
+            "$ref": "#/components/responses/OwnerLoginMailboxAuthorizationError"
           },
           "404": {
             "$ref": "#/components/responses/NotFoundError"
@@ -4680,7 +4750,7 @@
       "put": {
         "operationId": "updateMailboxRules",
         "summary": "Replace mailbox rules",
-        "description": "Replace all deterministic server-side inbox rules for a mailbox. Call GET first to preserve rules that should remain and inspect folder IDs. A forward action names a forwarding destination of this mailbox by forwarding_id; naming one the mailbox does not have is a validation error.",
+        "description": "Replace all deterministic server-side inbox rules for a mailbox. Call GET first to preserve rules that should remain and inspect folder IDs. A forward action names a forwarding destination of this mailbox by forwarding_id; naming one the mailbox does not have is a validation error. The key's creator must be an Owner or Administrator who reads the mailbox, or a Member who holds the only grant to it.",
         "tags": ["Mailboxes"],
         "x-rate-limit-tier": "write",
         "x-scope": "mailbox_rules:write",
@@ -5103,7 +5173,7 @@
       "post": {
         "operationId": "injectSandboxInbound",
         "summary": "Inject a sandbox inbound message",
-        "description": "Create a fake inbound message in isolated sandbox storage. This endpoint requires a test API key. It runs the normal inbound threading, rule, and webhook pipeline without delivering mail to any supplied address.",
+        "description": "Create a fake inbound message in isolated sandbox storage. This endpoint requires a test API key. It runs the normal inbound threading, rule matching, and webhook pipeline without delivering mail to any supplied address. Rule actions that the mail server applies on delivery, such as move, mark as read, star and forward, do not run, so the message stays in the Inbox.",
         "tags": ["Mailboxes", "Messages"],
         "x-rate-limit-tier": "write",
         "x-scope": "messages:write",
@@ -5456,7 +5526,7 @@
       "post": {
         "operationId": "sendMessage",
         "summary": "Send a message",
-        "description": "Send an email from a mailbox. Provide from (email address) or mailbox_id to identify the sender. Prefer from when you know the mailbox email address; Shipmail resolves it to a mailbox ID. At least one of html or text is required. Total recipients (to + cc + bcc) must not exceed 50. Base64 attachments: max 20 files, and the whole email can be up to 10 MB, attachments and encoding included (a larger one is a 422). staged_attachment_ids take up to 20 files of 25 MB each. To send from a transactional sender (https://shipmail.to/docs/features/transactional-email), set from to its bare address; mailbox_id is optional and, when set, must be the sender's mailbox. Shipmail adds the sender name, and the sender's Reply-To when reply_to is left out. Transactional senders send immediately only and refuse scheduled_at, track_reply: true, staged_attachment_ids and a different display name. A transactional email send that reaches a ceiling returns 429 with details[].code application_daily_limit (the transactional daily limit: the organization's safety limit or its plan-share floor, or an approved limit), application_unique_recipients (hourly limit of different recipients), application_storage_full (the sender's mailbox has no transactional email storage left) or sending_capacity (Shipmail is at its sending capacity for transactional email; retry in a few minutes). An organization metered in emails instead returns 403 quota_exceeded with details[].code transactional_monthly_limit (the included amount is reached and extra sending is off or cannot be billed), transactional_payment_failed (the included amount is reached while an invoice for extra email is unpaid) or transactional_budget_reached (extra email reached the month's spending limit). To send a stored template, pass template: { id, version?, variables? } instead of subject, html and text; messages:send is enough. A template from another organization is a 404, a template with no published version and no pinned version is a 422 with details[].code template_not_published, and missing or unknown variables are a 422 with details[].code missing_variable or unknown_variable.\n\nFor an API key that holds email to outside addresses for review, a send to anyone outside the organization's own verified (or verified, now degraded) domains is saved as a draft and answered with 202 and a `held_message`; nothing is sent until a person sends the draft from Shipmail. client_reference, metadata and track_reply are kept with the draft and applied when the person sends it. A repeated client_reference (or Idempotency-Key) answers 202 with the first hold, even after the draft was discarded; once a person sent the draft from Shipmail, a repeated client_reference answers 201 with the sent message; while the first hold is still being saved, 409; a client_reference held in another mailbox is a 409; a direct send naming a client_reference that is still held answers 202 with that hold. To send many at once, use POST /messages/batch.",
+        "description": "Send an email from a mailbox. Provide from (email address) or mailbox_id to identify the sender. Prefer from when you know the mailbox email address; Shipmail resolves it to a mailbox ID. At least one of html or text is required. Total recipients (to + cc + bcc) must not exceed 50. Base64 attachments: max 20 files, and the whole email can be up to 10 MB, attachments and encoding included (a larger one is a 422). staged_attachment_ids take up to 20 files of 25 MB each. To send from a transactional sender (https://shipmail.to/docs/features/transactional-email), set from to its bare address; mailbox_id is optional and, when set, must be the sender's mailbox. Shipmail adds the sender name, and the sender's Reply-To when reply_to is left out. Transactional senders send immediately only and refuse scheduled_at, track_reply: true, staged_attachment_ids and a different display name. A transactional email send that reaches a ceiling returns 429 with details[].code application_daily_limit (the transactional daily limit: the organization's safety limit or its plan-share floor, or an approved limit), application_unique_recipients (hourly limit of different recipients), application_storage_full (the sender's mailbox has no transactional email storage left) or sending_capacity (Shipmail is at its sending capacity for transactional email; retry in a few minutes). An organization metered in emails instead returns 403 quota_exceeded with details[].code transactional_monthly_limit (the included amount is reached and extra sending is off or cannot be billed), transactional_payment_failed (the included amount is reached while an invoice for extra email is unpaid) or transactional_budget_reached (extra email reached the month's spending limit). To send a stored template, pass template: { id, version?, variables? } instead of subject, html and text; messages:send is enough. A template from another organization is a 404, a template with no published version and no pinned version is a 422 with details[].code template_not_published, and missing or unknown variables are a 422 with details[].code missing_variable or unknown_variable.\n\nFor an API key that holds email to outside addresses for review, a send to anyone outside the organization's own verified (or verified, now degraded) domains is saved as a draft and answered with 202 and a `held_message`; nothing is sent until a person sends the draft from Shipmail. client_reference, metadata and track_reply are kept with the draft and applied when the person sends it. A repeated client_reference (or Idempotency-Key) answers 202 with the first hold, even after the draft was discarded; once a person sent the draft from Shipmail, a repeated client_reference answers 201 with the sent message; while the first hold is still being saved, 409; a client_reference held in another mailbox is a 409; a direct send naming a client_reference that is still held answers 202 with that hold. If the API reports an unavailable stored response (409 without Retry-After), check whether the operation completed before submitting it again with any key. To send many at once, use POST /messages/batch.",
         "tags": ["Messages"],
         "x-rate-limit-tier": "send",
         "x-scope": "messages:send",
@@ -5532,6 +5602,9 @@
           },
           "429": {
             "$ref": "#/components/responses/RateLimitError"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailableError"
           }
         }
       }
@@ -5540,7 +5613,7 @@
       "post": {
         "operationId": "sendMessageBatch",
         "summary": "Send a batch of messages",
-        "description": "Send up to 50 messages in one request. Each item is exactly a POST /messages body and goes through the same checks: key constraints, holds for review, suppressions, quotas and templates. The response has one result per item, in request order: the Message (sent or scheduled), the HeldMessage (held for review; nothing was sent), or an error object with the status and error envelope the item alone would have had. It is not all-or-nothing: a refused item does not stop the others.\n\nEvery message after the first counts against the per-minute send rate limit, so a batch of 50 counts as 50 sends; a batch that does not fit is refused with 429 before anything is sent. Every message records batch_id, and so does the message a person later sends from a held draft. A draft still waiting for review is not listed by either filter; the batch response is its record. Filter with GET /messages?batch_id= and GET /threads?batch_id=.\n\nWith an Idempotency-Key, a retry replays the stored response. A batch retried with the same key keeps its batch_id, and each item derives its own key from the batch key and its index, so a retried batch never sends an item twice and a held item answers with the same hold. Allowed for test keys.",
+        "description": "Send up to 50 messages in one request. Each item is exactly a POST /messages body and goes through the same checks: key constraints, holds for review, suppressions, quotas and templates. The response has one result per item, in request order: the Message (sent or scheduled), the HeldMessage (held for review; nothing was sent), or an error object with the status and error envelope the item alone would have had. It is not all-or-nothing: a refused item does not stop the others.\n\nEvery message after the first counts against the per-minute send rate limit, so a batch of 50 counts as 50 sends; a batch that does not fit is refused with 429 before anything is sent. Every message records batch_id, and so does the message a person later sends from a held draft. A draft still waiting for review is not listed by either filter; the batch response is its record. Filter with GET /messages?batch_id= and GET /threads?batch_id=.\n\nWith an Idempotency-Key, a retry replays the stored response. If the first request is still running, a same-key retry returns 409 with Retry-After. If the API reports an unavailable stored response (409 without Retry-After), check whether the operation completed before submitting it again with any key. A batch retried with the same key keeps its batch_id, and each item derives its own key from the batch key and its index, so a retried batch never sends an item twice and a held item answers with the same hold. Allowed for test keys.",
         "tags": ["Messages"],
         "x-rate-limit-tier": "send",
         "x-scope": "messages:send",
@@ -5596,6 +5669,16 @@
           },
           "403": {
             "$ref": "#/components/responses/AuthorizationError"
+          },
+          "409": {
+            "description": "If the first request is still running, a same-key retry returns 409 with Retry-After. If the API reports an unavailable stored response (409 without Retry-After), check whether the operation completed before submitting it again with any key.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
           },
           "413": {
             "description": "The body is over 24 MB. Send large attachments as staged attachments.",
@@ -5838,6 +5921,9 @@
           },
           "429": {
             "$ref": "#/components/responses/RateLimitError"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailableError"
           }
         }
       }
@@ -5908,7 +5994,7 @@
       "get": {
         "operationId": "listScheduledMessages",
         "summary": "List scheduled messages",
-        "description": "List future scheduled messages. Transient undo holds are omitted unless include_held is true. Results follow the mailbox access of the person behind the credential and the credential’s mailbox limits.",
+        "description": "List pending scheduled messages. Set include_cancelled to include read-only records of follow-ups cancelled on reply. Set include_held to include transient undo holds. Results follow the mailbox access of the person behind the credential and the credential’s mailbox limits.",
         "tags": ["Messages"],
         "x-rate-limit-tier": "read",
         "x-scope": "messages:read",
@@ -5921,6 +6007,12 @@
           }
         ],
         "parameters": [
+          {
+            "name": "include_cancelled",
+            "in": "query",
+            "description": "Include follow-ups cancelled on reply.",
+            "schema": { "type": "boolean", "default": false }
+          },
           {
             "name": "include_held",
             "in": "query",
@@ -5983,7 +6075,7 @@
       "get": {
         "operationId": "getScheduledMessage",
         "summary": "Get a scheduled message",
-        "description": "Get a scheduled message body if the person behind the credential and the credential itself can access the mailbox. When API-agent security hold applies to its stored draft, credentials without messages:review receive 403 instead of the body.",
+        "description": "Get a scheduled message body if the person behind the credential and the credential itself can access the mailbox. When API-agent security hold applies to its stored draft, credentials without messages:review receive 403 instead of the body. A follow-up cancelled on reply returns a read-only record without the draft body.",
         "tags": ["Messages"],
         "x-rate-limit-tier": "read",
         "x-scope": "messages:read",
@@ -6025,7 +6117,7 @@
       "patch": {
         "operationId": "updateScheduledMessage",
         "summary": "Update a scheduled message",
-        "description": "Replace recipients, content, staged attachments, and delivery time before dispatch begins. Omitting both html and text moves the send in time and keeps the stored body, so a rich HTML send does not have to be resent to be rescheduled. The person behind the credential and the credential itself must have access to the mailbox.",
+        "description": "Change cancel_if_replied on its own, or replace recipients, content, staged attachments, and delivery time before dispatch begins. Omitting both html and text moves the send in time and keeps the stored body, so a rich HTML send does not have to be resent to be rescheduled. The person behind the credential and the credential itself must have access to the mailbox.",
         "tags": ["Messages"],
         "x-rate-limit-tier": "send",
         "x-scope": "messages:send",
@@ -6403,6 +6495,9 @@
           },
           "429": {
             "$ref": "#/components/responses/RateLimitError"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailableError"
           }
         }
       }
@@ -6564,7 +6659,7 @@
       "post": {
         "operationId": "createMemberInvitation",
         "summary": "Invite a member",
-        "description": "Invite a person to the organization as an admin or member. The invitee receives the Shipmail invitation email and creates their own account; no credential is returned. The request acts for the person behind the credential: the person who approved the OAuth connection, or who created the API key. That person must be an Owner or Admin, and can only share mailboxes they read themselves. A key restricted to mailboxes or domains can only share mailboxes inside its restriction. Only a person who reads every mailbox can invite with `all`, and a restricted key never can. `members:write` is opt-in: it is never part of a scope preset, a template or the Full access profile. The address may be a work address on one of the organization's domains, verified or not, or the person's personal email. A recipient invited by work address signs in outside the organization’s domains and submits a claim. The inviter or an authorized Owner or Admin approves the claimant’s sign-in address before membership. On a domain whose mail Shipmail receives, an address with no mailbox or alias answers 422 with code `invite_no_mailbox`. Set `manage_only` to invite an Admin who sets up the organization without reading mail and without a seat.",
+        "description": "Invite a person to the organization as an admin or member. The invitee receives the Shipmail invitation email and creates their own account; no credential is returned. The request acts for the person behind the credential: the person who approved the OAuth connection, or who created the API key. That person must be an Owner or Admin, and can only share mailboxes they read themselves. A key restricted to mailboxes or domains can only share mailboxes inside its restriction. Only a person who reads every mailbox can invite with `all`, and a restricted key never can. `members:write` is opt-in: it is never part of a scope preset, a template or the Full access profile. The address may be a work address on one of the organization's domains, verified or not, or the person's personal email. A direct invitation to another organization's sole Owner can return 201 when sent to their exact verified login mailbox, if it is active and outside the inviting organization's domains. A recipient invited by work address signs in outside the organization’s domains and submits a claim. The inviter or an authorized Owner or Admin approves the claimant’s sign-in address before membership. On a domain whose mail Shipmail receives, an address with no mailbox or alias answers 422 with code `invite_no_mailbox`. Set `manage_only` to invite an Admin who sets up the organization without reading mail and without a seat.",
         "tags": ["Members"],
         "x-rate-limit-tier": "write",
         "x-scope": "members:write",
@@ -6611,7 +6706,7 @@
           },
           "409": {
             "$ref": "#/components/responses/ConflictError",
-            "description": "The address already belongs to a member, already has a pending invitation, or belongs to a mailbox or alias of another organization."
+            "description": "The address already belongs to a member, already has a pending invitation, or belongs to a mailbox or alias of another organization that does not qualify for the Owner exception."
           },
           "422": {
             "description": "Invalid body, or a work-address refusal with code invite_no_mailbox.",
@@ -7014,6 +7109,16 @@
               }
             }
           },
+          "409": {
+            "description": "If the first request is still running, a same-key retry returns 409 with Retry-After. If the API reports an unavailable stored response (409 without Retry-After), check whether the operation completed before submitting it again with any key.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
           "422": {
             "$ref": "#/components/responses/ValidationError"
           },
@@ -7022,6 +7127,9 @@
           }
         },
         "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          },
           {
             "$ref": "#/components/parameters/ShipmailOrganization"
           }
@@ -7246,11 +7354,24 @@
           "404": {
             "$ref": "#/components/responses/NotFoundError"
           },
+          "409": {
+            "description": "If the first request is still running, a same-key retry returns 409 with Retry-After. If the API reports an unavailable stored response (409 without Retry-After), check whether the operation completed before submitting it again with any key.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
           "429": {
             "$ref": "#/components/responses/RateLimitError"
           }
         },
         "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          },
           {
             "$ref": "#/components/parameters/ShipmailOrganization"
           }
@@ -9220,6 +9341,9 @@
           },
           "429": {
             "$ref": "#/components/responses/RateLimitError"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailableError"
           }
         },
         "parameters": [
@@ -9261,6 +9385,9 @@
           },
           "429": {
             "$ref": "#/components/responses/RateLimitError"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailableError"
           }
         },
         "parameters": [
@@ -9337,14 +9464,7 @@
             "$ref": "#/components/responses/RateLimitError"
           },
           "503": {
-            "description": "The mail server could not return the message now. Retry later.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            }
+            "$ref": "#/components/responses/ServiceUnavailableError"
           }
         }
       }
@@ -9413,6 +9533,9 @@
           },
           "429": {
             "$ref": "#/components/responses/RateLimitError"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailableError"
           }
         },
         "parameters": [
@@ -9481,6 +9604,9 @@
           },
           "429": {
             "$ref": "#/components/responses/RateLimitError"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailableError"
           }
         },
         "parameters": [
@@ -9563,6 +9689,9 @@
           },
           "429": {
             "$ref": "#/components/responses/RateLimitError"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailableError"
           }
         }
       }
@@ -9685,6 +9814,9 @@
           },
           "429": {
             "$ref": "#/components/responses/RateLimitError"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailableError"
           }
         }
       }
@@ -9802,6 +9934,9 @@
           },
           "429": {
             "$ref": "#/components/responses/RateLimitError"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailableError"
           }
         },
         "parameters": [
@@ -9867,6 +10002,9 @@
           },
           "429": {
             "$ref": "#/components/responses/RateLimitError"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailableError"
           }
         },
         "parameters": [
@@ -9995,6 +10133,9 @@
           },
           "429": {
             "$ref": "#/components/responses/RateLimitError"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailableError"
           }
         },
         "parameters": [
@@ -10039,6 +10180,9 @@
           },
           "429": {
             "$ref": "#/components/responses/RateLimitError"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailableError"
           }
         },
         "parameters": [
@@ -10097,6 +10241,9 @@
           },
           "429": {
             "$ref": "#/components/responses/RateLimitError"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailableError"
           }
         },
         "parameters": [
@@ -10158,6 +10305,9 @@
           },
           "429": {
             "$ref": "#/components/responses/RateLimitError"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailableError"
           }
         },
         "parameters": [
@@ -10225,6 +10375,9 @@
           },
           "429": {
             "$ref": "#/components/responses/RateLimitError"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailableError"
           }
         },
         "parameters": [
@@ -10286,6 +10439,9 @@
           },
           "429": {
             "$ref": "#/components/responses/RateLimitError"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailableError"
           }
         },
         "parameters": [
@@ -10330,6 +10486,9 @@
           },
           "429": {
             "$ref": "#/components/responses/RateLimitError"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailableError"
           }
         },
         "parameters": [
@@ -10413,6 +10572,9 @@
           },
           "429": {
             "$ref": "#/components/responses/RateLimitError"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailableError"
           }
         },
         "parameters": [
@@ -10495,6 +10657,9 @@
           },
           "429": {
             "$ref": "#/components/responses/RateLimitError"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailableError"
           }
         }
       }
@@ -11004,6 +11169,68 @@
         "responses": {
           "200": {
             "description": "The cancelled import.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MailboxImport"
+                }
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFoundError"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimitError"
+          }
+        }
+      }
+    },
+    "/mailboxes/{id}/imports/{import_id}/stop": {
+      "post": {
+        "operationId": "stopMailboxImportSync",
+        "summary": "Stop fetching new mail",
+        "description": "Stop a keep-fetching import. Shipmail stops checking the source and deletes the stored password or sign-in. Mail already fetched stays in the mailbox. On a first import still running, turns keep fetching off and lets the import finish.",
+        "tags": ["Mailboxes"],
+        "x-rate-limit-tier": "write",
+        "x-scope": "mailboxes:write",
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "oauth2": ["mailboxes:write"]
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "Mailbox ID.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "import_id",
+            "in": "path",
+            "required": true,
+            "description": "Import ID.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/ShipmailOrganization"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The import. Its status is completed when it was fetching.",
             "content": {
               "application/json": {
                 "schema": {
@@ -12488,6 +12715,7 @@
         "tags": ["Newsletters"],
         "x-rate-limit-tier": "write",
         "x-scope": "newsletters:write",
+        "x-alternative-scopes": ["newsletters:draft"],
         "security": [
           {
             "bearerAuth": []
@@ -13158,10 +13386,11 @@
       "patch": {
         "operationId": "updateNewsletter",
         "summary": "Update a newsletter",
-        "description": "Update an editable draft newsletter or a scheduled newsletter whose send time is still in the future. Changing message content, presentation, or audience returns a scheduled newsletter to draft and clears scheduled_at; inspect the returned status, send a new test, and schedule again. Name, feed link, and send-window changes can keep the schedule and refresh its recipient snapshot. Sending and sent newsletters cannot be edited. The server applies an internal revision check and returns 409 if another save wins concurrently; fetch the latest newsletter before retrying.",
+        "description": "Update an editable draft newsletter or a scheduled newsletter whose send time is still in the future. Changing message content, presentation, or audience returns a scheduled newsletter to draft and clears scheduled_at; inspect the returned status, send a new test, and schedule again. Name, feed link, and send-window changes can keep the schedule and refresh its recipient snapshot. Sending and sent newsletters cannot be edited, except by a request that sets only topics, which works in any status and has no revision check. Other requests get an internal revision check and return 409 if another save wins concurrently; fetch the latest newsletter before retrying.",
         "tags": ["Newsletters"],
         "x-rate-limit-tier": "write",
         "x-scope": "newsletters:write",
+        "x-alternative-scopes": ["newsletters:draft"],
         "security": [
           {
             "bearerAuth": []
@@ -13219,6 +13448,64 @@
         }
       }
     },
+    "/newsletters/{id}/duplicate": {
+      "post": {
+        "operationId": "duplicateNewsletter",
+        "summary": "Duplicate a newsletter draft",
+        "description": "Copy a newsletter draft within the organization. The new draft keeps the source audience and sender identity.",
+        "tags": ["Newsletters"],
+        "x-rate-limit-tier": "write",
+        "x-scope": "newsletters:write",
+        "x-alternative-scopes": ["newsletters:draft"],
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "oauth2": ["newsletters:write"]
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": { "type": "string" },
+            "description": "Newsletter draft ID."
+          },
+          {
+            "$ref": "#/components/parameters/ShipmailOrganization"
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "Newsletter draft created.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Newsletter"
+                }
+              }
+            }
+          },
+          "403": {
+            "$ref": "#/components/responses/AuthorizationError"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFoundError"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "409": {
+            "$ref": "#/components/responses/ConflictError"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimitError"
+          }
+        }
+      }
+    },
     "/newsletters/{id}/preflight": {
       "post": {
         "operationId": "runNewsletterPreflight",
@@ -13226,6 +13513,7 @@
         "tags": ["Newsletters"],
         "x-rate-limit-tier": "write",
         "x-scope": "newsletters:write",
+        "x-alternative-scopes": ["newsletters:draft"],
         "security": [
           {
             "bearerAuth": []
@@ -13264,6 +13552,12 @@
           "422": {
             "$ref": "#/components/responses/ValidationError"
           },
+          "403": {
+            "$ref": "#/components/responses/AuthorizationError"
+          },
+          "409": {
+            "$ref": "#/components/responses/ConflictError"
+          },
           "429": {
             "$ref": "#/components/responses/RateLimitError"
           }
@@ -13277,6 +13571,7 @@
         "tags": ["Newsletters"],
         "x-rate-limit-tier": "send",
         "x-scope": "newsletters:write",
+        "x-alternative-scopes": ["newsletters:draft"],
         "security": [
           {
             "bearerAuth": []
@@ -13314,6 +13609,12 @@
           },
           "422": {
             "$ref": "#/components/responses/ValidationError"
+          },
+          "403": {
+            "$ref": "#/components/responses/AuthorizationError"
+          },
+          "409": {
+            "$ref": "#/components/responses/ConflictError"
           },
           "429": {
             "$ref": "#/components/responses/RateLimitError"
@@ -13835,6 +14136,7 @@
         "tags": ["Newsletters"],
         "x-rate-limit-tier": "write",
         "x-scope": "newsletters:write",
+        "x-alternative-scopes": ["newsletters:draft"],
         "security": [
           {
             "bearerAuth": []
@@ -13978,6 +14280,7 @@
         "tags": ["Newsletters"],
         "x-rate-limit-tier": "write",
         "x-scope": "newsletters:write",
+        "x-alternative-scopes": ["newsletters:draft"],
         "security": [
           {
             "bearerAuth": []
@@ -14142,6 +14445,7 @@
         "tags": ["Newsletters"],
         "x-rate-limit-tier": "write",
         "x-scope": "newsletters:write",
+        "x-alternative-scopes": ["newsletters:draft"],
         "security": [
           {
             "bearerAuth": []
@@ -14771,10 +15075,13 @@
       "patch": {
         "operationId": "updateNewsletterFlow",
         "summary": "Update a newsletter flow",
-        "description": "Rename a flow or change its status. Publish it before turning it on.",
+        "description": "Rename a flow or change its status. Publish it before turning it on. Turning it on also requires audiences:write if the current version or an older version with active runs contains a set_field step.",
         "tags": ["Newsletters"],
         "x-rate-limit-tier": "write",
         "x-scope": "newsletters:write",
+        "x-conditional-scopes": {
+          "status=on and a published version that can run contains set_field": ["audiences:write"]
+        },
         "security": [
           {
             "bearerAuth": []
@@ -14957,10 +15264,13 @@
       "put": {
         "operationId": "saveNewsletterFlowDraft",
         "summary": "Replace a newsletter flow draft",
-        "description": "Save the whole graph at the supplied draft revision. On draft_changed, reload the draft before applying changes again.",
+        "description": "Save the whole graph at the supplied draft revision. On draft_changed, reload the draft before applying changes again. The submitted graph also requires audiences:write if it contains a set_field step.",
         "tags": ["Newsletters"],
         "x-rate-limit-tier": "write",
         "x-scope": "newsletters:write",
+        "x-conditional-scopes": {
+          "graph.steps.*.kind=set_field": ["audiences:write"]
+        },
         "security": [
           {
             "bearerAuth": []
@@ -15088,10 +15398,13 @@
       "post": {
         "operationId": "publishNewsletterFlow",
         "summary": "Publish a newsletter flow draft",
-        "description": "Publish the supplied revision with the current email timestamps. Active runs keep their version by default. On draft_changed, reload the flow and its email timestamps.",
+        "description": "Publish the supplied revision with the current email timestamps. Active runs keep their version by default. On draft_changed, reload the flow and its email timestamps. Publishing also requires audiences:write if the draft contains a set_field step.",
         "tags": ["Newsletters"],
         "x-rate-limit-tier": "write",
         "x-scope": "newsletters:write",
+        "x-conditional-scopes": {
+          "the draft being published contains set_field": ["audiences:write"]
+        },
         "security": [
           {
             "bearerAuth": []
@@ -15219,10 +15532,13 @@
       "post": {
         "operationId": "resumeNewsletterFlow",
         "summary": "Resume a newsletter flow",
-        "description": "Clear the health pause. Use PATCH to change the flow status.",
+        "description": "Clear the health pause. Use PATCH to change the flow status. Resuming also requires audiences:write if the current version or an older version with active runs contains a set_field step.",
         "tags": ["Newsletters"],
         "x-rate-limit-tier": "write",
         "x-scope": "newsletters:write",
+        "x-conditional-scopes": {
+          "a published version that can run contains set_field": ["audiences:write"]
+        },
         "security": [
           {
             "bearerAuth": []
@@ -15796,10 +16112,13 @@
       "post": {
         "operationId": "startNewsletterFlowRuns",
         "summary": "Start newsletter flow runs",
-        "description": "Start runs on an on, published flow. The response has one result per supplied subscriber, in request order. A retry without an idempotency key returns already_ran for subscribers who started.",
+        "description": "Start runs on an on, published flow. The response has one result per supplied subscriber, in request order. A retry without an idempotency key returns already_ran for subscribers who started. Starting runs also requires audiences:write if the current published version contains a set_field step.",
         "tags": ["Newsletters"],
         "x-rate-limit-tier": "write",
         "x-scope": "newsletters:write",
+        "x-conditional-scopes": {
+          "the current published version contains set_field": ["audiences:write"]
+        },
         "security": [
           {
             "bearerAuth": []
@@ -16070,10 +16389,15 @@
       "patch": {
         "operationId": "updateWelcomeSequence",
         "summary": "Turn the welcome sequence on or off",
-        "description": "Turn the sequence on or off. While it is on, readers who subscribe through a signup form or the API (or confirm, with double opt-in) get its emails through the newsletter send path: the same footer, unsubscribe headers, suppressions and monthly limit as newsletters. At most 100 welcome emails per audience go out in any ten minutes; the rest wait, and the owner gets an email.",
+        "description": "Turn the sequence on or off. While it is on, readers who subscribe through a signup form or the API (or confirm, with double opt-in) get its emails through the newsletter send path: the same footer, unsubscribe headers, suppressions and monthly limit as newsletters. At most 100 welcome emails per audience go out in any ten minutes; the rest wait, and the owner gets an email. Turning on a converted welcome flow also requires audiences:write if its current version or an older version with active runs contains a set_field step.",
         "tags": ["Audiences"],
         "x-rate-limit-tier": "write",
         "x-scope": "newsletters:write",
+        "x-conditional-scopes": {
+          "enabled=true and a published version of the converted flow that can run contains set_field": [
+            "audiences:write"
+          ]
+        },
         "security": [
           {
             "bearerAuth": []
@@ -17258,7 +17582,7 @@
       "bearerAuth": {
         "type": "http",
         "scheme": "bearer",
-        "description": "API key authentication. Keys are prefixed with sm_live_ or sm_test_ and carry their own scopes. An OAuth access token issued for the https://shipmail.to/api/v1 resource is also accepted as the Bearer token. It is limited to the API scopes it names; a token that names none can do everything its consent allows. See oauth2."
+        "description": "API key authentication. Keys are prefixed with sm_live_ or sm_test_ and carry their own scopes. A key with newsletters:draft can create, edit, or duplicate newsletter drafts, upload assets, run preflight, and send tests. An OAuth access token issued for the https://shipmail.to/api/v1 resource is also accepted as the Bearer token. It is limited to the API scopes it names; a token that names none can do everything its consent allows. See oauth2."
       },
       "oauth2": {
         "type": "oauth2",
@@ -17371,7 +17695,7 @@
       "IdempotencyKey": {
         "name": "Idempotency-Key",
         "in": "header",
-        "description": "Unique key for idempotent requests. Printable ASCII, 1-255 characters. The response is cached for 24 hours. A message send also derives the message ID from the key, so after the cache expires a retry on the same endpoint returns the message already sent, without comparing the body, for as long as that message exists.",
+        "description": "Unique key for idempotent requests. Printable ASCII, 1-255 characters. The response is cached for 24 hours. If the first request is still running, a same-key retry returns 409 with Retry-After. If the API reports an unavailable stored response (409 without Retry-After), check whether the operation completed before submitting it again with any key. A message send also derives the message ID from the key, so after the cache expires a retry on the same endpoint returns the message already sent, without comparing the body, for as long as that message exists.",
         "schema": {
           "type": "string",
           "minLength": 1,
@@ -17528,6 +17852,71 @@
           }
         ]
       },
+      "Calendar": {
+        "type": "object",
+        "description": "A calendar of a mailbox. kind mailbox is one of the mailbox's own calendars; kind subscription is a calendar the mailbox owner subscribed to by address, which is read-only and carries the subscription fields.",
+        "required": ["object", "id", "kind", "mailbox", "name", "color", "is_default", "read_only"],
+        "properties": {
+          "object": {
+            "type": "string",
+            "enum": ["calendar"]
+          },
+          "id": {
+            "type": "string",
+            "description": "A mailbox calendar id, or an xcal_ id for a subscription. Pass it as calendar_id to GET /calendar/events."
+          },
+          "kind": {
+            "type": "string",
+            "enum": ["mailbox", "subscription"]
+          },
+          "mailbox": {
+            "type": "string",
+            "format": "email"
+          },
+          "name": {
+            "type": "string"
+          },
+          "color": {
+            "type": "string",
+            "nullable": true,
+            "description": "A CSS colour for a mailbox calendar; for a subscription, the colour name the owner chose such as teal or blue."
+          },
+          "is_default": {
+            "type": "boolean",
+            "description": "The calendar new events go to. Always false for a subscription."
+          },
+          "read_only": {
+            "type": "boolean"
+          },
+          "blocks_time": {
+            "type": "boolean",
+            "description": "Subscriptions only. Whether its events take the owner's time by default. The owner can still choose single events either way."
+          },
+          "shows_titles": {
+            "type": "boolean",
+            "description": "Subscriptions only. Whether event titles are kept; when false every event title is null."
+          },
+          "status": {
+            "type": "string",
+            "enum": ["pending", "active"],
+            "description": "Subscriptions only. pending until the first successful refresh."
+          },
+          "events_ready": {
+            "type": "boolean",
+            "description": "Subscriptions only. Whether its events can be listed."
+          },
+          "last_synced_at": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true,
+            "description": "Subscriptions only. When the last refresh succeeded."
+          },
+          "sync_failing": {
+            "type": "boolean",
+            "description": "Subscriptions only. True when the last refresh failed; the events of the last successful one are kept."
+          }
+        }
+      },
       "CalendarEvent": {
         "type": "object",
         "required": [
@@ -17557,7 +17946,8 @@
           "organizer",
           "attendees",
           "created_at",
-          "updated_at"
+          "updated_at",
+          "read_only"
         ],
         "properties": {
           "object": {
@@ -17592,7 +17982,7 @@
           "invitation_language": {
             "type": "string",
             "enum": ["en", "fr", "es"],
-            "description": "Language used for Shipmail invitation, update, cancellation, and RSVP interface copy."
+            "description": "Language used for Shipmail invitation, update, cancellation, and RSVP interface copy: the one saved on the event, else the mailbox owner's (the organization owner's for a shared mailbox), as for an imported event or one written by another calendar app. Always en for a subscribed calendar's events."
           },
           "description": {
             "type": "string",
@@ -17695,6 +18085,10 @@
             "type": "string",
             "format": "date-time",
             "nullable": true
+          },
+          "read_only": {
+            "type": "boolean",
+            "description": "True for an event of a subscribed calendar (an xevt_ id), which cannot be changed or deleted. Such an event has no uid, description, location, attendees or organizer; its title is null unless the calendar shows titles, and free_busy_status says whether it takes the owner's time."
           }
         }
       },
@@ -17709,7 +18103,7 @@
           },
           "calendar_id": {
             "type": "string",
-            "description": "Target calendar. Defaults to the mailbox's default calendar."
+            "description": "Target calendar. Defaults to the mailbox's default calendar. Subscribed calendars (xcal_ ids) are read-only and refused with 422."
           },
           "title": {
             "type": "string",
@@ -17718,8 +18112,7 @@
           "invitation_language": {
             "type": "string",
             "enum": ["en", "fr", "es"],
-            "default": "en",
-            "description": "Language used for invitation, update, cancellation, and RSVP interface copy."
+            "description": "Language used for invitation, update, cancellation, and RSVP interface copy. Defaults to the language of the person the credential acts for (the API key's creator or the OAuth user), then the mailbox owner's."
           },
           "start": {
             "type": "string",
@@ -21452,6 +21845,23 @@
           },
           {
             "type": "object",
+            "required": ["type", "member_id"],
+            "additionalProperties": false,
+            "properties": {
+              "type": {
+                "type": "string",
+                "const": "assign"
+              },
+              "member_id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 256,
+                "description": "A person with access to the mailbox. The assignment applies once to a new conversation."
+              }
+            }
+          },
+          {
+            "type": "object",
             "required": ["type", "forwarding_id"],
             "additionalProperties": false,
             "properties": {
@@ -21877,6 +22287,10 @@
             "type": ["string", "null"],
             "format": "date-time",
             "description": "UTC ISO 8601 time when a scheduled message should be sent. Null for immediate messages."
+          },
+          "cancel_if_replied": {
+            "type": "boolean",
+            "description": "The cancellation setting returned when the send or reply creates or replays a scheduled message."
           },
           "created_at": {
             "type": "string",
@@ -22874,9 +23288,73 @@
           "constraints",
           "allowed_mcp_tools",
           "aliases",
-          "organization"
+          "organization",
+          "limits"
         ],
         "properties": {
+          "limits": {
+            "type": "object",
+            "description": "How much of the plan's mailbox, monthly send and daily recipient limits the organization has used.",
+            "required": ["mailboxes", "monthly_sends", "daily_recipients"],
+            "properties": {
+              "mailboxes": {
+                "type": "object",
+                "required": ["used", "limit"],
+                "properties": {
+                  "used": {
+                    "type": "integer",
+                    "description": "Mailboxes the organization has now."
+                  },
+                  "limit": {
+                    "type": ["integer", "null"],
+                    "description": "The most the plan allows, or null when unlimited."
+                  }
+                }
+              },
+              "monthly_sends": {
+                "type": "object",
+                "required": ["used", "limit", "resets_at"],
+                "properties": {
+                  "used": {
+                    "type": "integer",
+                    "description": "Messages sent this UTC calendar month."
+                  },
+                  "limit": {
+                    "type": ["integer", "null"],
+                    "description": "The most the plan allows, or null when unlimited."
+                  },
+                  "resets_at": {
+                    "type": "string",
+                    "format": "date-time",
+                    "description": "00:00 UTC on the first day of the next month."
+                  }
+                }
+              },
+              "daily_recipients": {
+                "type": "object",
+                "required": ["used", "limit", "resets_at", "throttled"],
+                "properties": {
+                  "used": {
+                    "type": "integer",
+                    "description": "Recipients sent to today (UTC)."
+                  },
+                  "limit": {
+                    "type": ["integer", "null"],
+                    "description": "The most recipients the plan allows today, or null when unlimited. While sending is slowed down this is already the halved limit."
+                  },
+                  "resets_at": {
+                    "type": "string",
+                    "format": "date-time",
+                    "description": "00:00 UTC of the next day."
+                  },
+                  "throttled": {
+                    "type": "boolean",
+                    "description": "True while Shipmail slows down the organization's sending."
+                  }
+                }
+              }
+            }
+          },
           "capability_version": {
             "type": "string",
             "description": "Semantic version of the server capability contract."
@@ -23426,6 +23904,11 @@
             "format": "date-time",
             "description": "Optional UTC ISO 8601 time to send later. Past or near-immediate times are sent immediately."
           },
+          "cancel_if_replied": {
+            "type": "boolean",
+            "default": false,
+            "description": "Cancel this scheduled follow-up when a personal reply from a To or Cc recipient arrives in its conversation after scheduling and is ingested before dispatch. Defaults to false. For a new send, true requires a future scheduled_at."
+          },
           "track_reply": {
             "type": "boolean",
             "description": "Track the conversation in the Waiting workflow. true tracks it, false explicitly untracks it, and omitting the field keeps the thread's current tracking: a reply sent on a tracked conversation stays tracked. A tracked conversation moves to Needs action when a human reply arrives; automated replies (out-of-office, auto-acknowledgements, delivery notifications) do not end the wait."
@@ -23459,6 +23942,8 @@
           "scheduled_at",
           "created_at",
           "updated_at",
+          "cancel_if_replied",
+          "cancel_reason",
           "last_error"
         ],
         "properties": {
@@ -23476,8 +23961,8 @@
           },
           "status": {
             "type": "string",
-            "enum": ["scheduled", "settling"],
-            "description": "`scheduled` while the message waits for its send time. `settling` when a send attempt may already have gone out and Shipmail is checking whether it did: the message cannot be updated or cancelled until that resolves, and it then leaves the scheduled list as sent, or returns as `scheduled`. Treat a value you do not recognize as not editable. Absent from responses of servers that predate the field; treat absence as `scheduled`."
+            "enum": ["scheduled", "settling", "cancelled"],
+            "description": "`scheduled` while the message waits for its send time. `settling` when a send attempt may already have gone out and Shipmail is checking whether it did: the message cannot be updated or cancelled until that resolves, and it then leaves the scheduled list as sent, or returns as `scheduled`. `cancelled` with `cancel_reason: recipient_replied` is a read-only cancellation record. Absent from responses of servers that predate the field; treat absence as `scheduled`."
           },
           "kind": {
             "type": "string",
@@ -23530,6 +24015,15 @@
           "scheduled_at": {
             "type": "string",
             "format": "date-time"
+          },
+          "cancel_if_replied": {
+            "type": "boolean",
+            "description": "Whether the scheduled send is set to cancel on reply."
+          },
+          "cancel_reason": {
+            "type": ["string", "null"],
+            "enum": ["recipient_replied", null],
+            "description": "Set to recipient_replied when the dispatcher cancels this follow-up because a reply arrived."
           },
           "created_at": {
             "type": "string",
@@ -23607,6 +24101,19 @@
         }
       },
       "UpdateScheduledMessageRequest": {
+        "oneOf": [
+          { "$ref": "#/components/schemas/ReplaceScheduledMessageRequest" },
+          {
+            "type": "object",
+            "required": ["cancel_if_replied"],
+            "additionalProperties": false,
+            "properties": {
+              "cancel_if_replied": { "type": "boolean" }
+            }
+          }
+        ]
+      },
+      "ReplaceScheduledMessageRequest": {
         "type": "object",
         "required": ["to", "subject", "scheduled_at"],
         "properties": {
@@ -23662,6 +24169,10 @@
               "type": "string",
               "pattern": "^sat_[0-9a-z]+$"
             }
+          },
+          "cancel_if_replied": {
+            "type": "boolean",
+            "description": "Enable or disable cancellation on reply. Omit to keep the stored setting."
           },
           "scheduled_at": {
             "type": "string",
@@ -23721,6 +24232,11 @@
             "type": "string",
             "format": "date-time",
             "description": "Optional UTC ISO 8601 time to send this reply later."
+          },
+          "cancel_if_replied": {
+            "type": "boolean",
+            "default": false,
+            "description": "Cancel this scheduled follow-up when a personal reply from a To or Cc recipient arrives in its conversation after scheduling and is ingested before dispatch. Defaults to false. For a new send, true requires a future scheduled_at."
           },
           "track_reply": {
             "type": "boolean",
@@ -23810,6 +24326,11 @@
             "type": "string",
             "format": "date-time",
             "description": "Optional UTC ISO 8601 time to send this reply later."
+          },
+          "cancel_if_replied": {
+            "type": "boolean",
+            "default": false,
+            "description": "Cancel this scheduled follow-up when a personal reply from a To or Cc recipient arrives in its conversation after scheduling and is ingested before dispatch. Defaults to false. For a new send, true requires a future scheduled_at."
           },
           "track_reply": {
             "type": "boolean",
@@ -24152,9 +24673,13 @@
                   "flow_not_linear",
                   "welcome_sequence_moved",
                   "welcome_sequences_replaced",
-                  "invite_no_mailbox"
+                  "invite_no_mailbox",
+                  "insufficient_scope",
+                  "sending_suspended",
+                  "sending_throttled",
+                  "account_restricted"
                 ],
-                "description": "Present on a refusal a client can act on. `external_send_requires_review` (403, type `authorization_error`): the API key holds email to outside addresses for review, and this request would reach someone outside the organization's domains in a way that cannot wait as a draft. Save it as a draft instead, and a person sends it from Shipmail. On a 409, draft_changed means the draft or its email timestamps changed, conversion_in_progress means to wait for legacy readers to move or publish without moving runs, flow_not_linear means the welcome API cannot represent the converted flow, welcome_sequence_moved means to edit the converted flow, and welcome_sequences_replaced means to create a flow for the audience. `invite_no_mailbox` (422, `validation_error`): Shipmail receives mail for the domain, but the address has no mailbox or alias."
+                "description": "Present on a refusal a client can act on. `external_send_requires_review` (403, type `authorization_error`): the API key holds email to outside addresses for review, and this request would reach someone outside the organization's domains in a way that cannot wait as a draft. Save it as a draft instead, and a person sends it from Shipmail. On a 409, draft_changed means the draft or its email timestamps changed, conversion_in_progress means to wait for legacy readers to move or publish without moving runs, flow_not_linear means the welcome API cannot represent the converted flow, welcome_sequence_moved means to edit the converted flow, and welcome_sequences_replaced means to create a flow for the audience. `invite_no_mailbox` (422, `validation_error`): Shipmail receives mail for the domain, but the address has no mailbox or alias. `insufficient_scope` (403, `authorization_error`): the API key or OAuth token lacks the scope the endpoint needs; the message names the scopes it accepts. Set by the standard API scope check; a few endpoints check scopes themselves and return the 403 without a code. A refusal for a mailbox outside the credential's access carries no code. `sending_suspended` (403, `authorization_error`): sending is paused for the organization; write to support@shipmail.to to turn it back on. `sending_throttled` (429, `rate_limit_error`): sending is slowed down and the daily limit is halved; Retry-After and `retry_after` give the seconds until the daily reset. `account_restricted` (403, `authorization_error`): an account review restricts sending from the organization."
               },
               "message": {
                 "type": "string"
@@ -24202,12 +24727,12 @@
                   "trial_capacity",
                   "purchased_capacity"
                 ],
-                "description": "Present only on a refusal an organization owner can lift in Shipmail. `owner_confirmation_required`: an agent credential asked to buy a domain, and the owner must confirm it. `subscription_required`: the organization has no plan. `trial_capacity`: the trial's own limit binds; ending the trial early lifts it and charges at once. `purchased_capacity`: the paid plan is full. The type and status stay those of the original error. Send `action_url` to the owner; after they confirm, retry with a new idempotency key."
+                "description": "Present only on a refusal an organization owner can lift in Shipmail. `owner_confirmation_required`: an agent credential asked to buy a domain, and the owner must confirm it. `subscription_required`: the organization has no plan. `trial_capacity`: the trial's own limit binds; ending the trial early lifts it and charges at once. `purchased_capacity`: the paid plan is full. A monthly send limit that only support, or the App Store or Google Play, can raise has neither `reason` nor `action_url`; `details[].params.next_step` says what to do. The type and status stay those of the original error. Send `action_url` to the owner; after they confirm, retry with a new idempotency key."
               },
               "action_url": {
                 "type": "string",
                 "format": "uri",
-                "description": "Present with `reason`. A Shipmail page where the organization owner reviews and confirms. It carries identifiers only; prices are computed on the page."
+                "description": "Present with `reason`. A Shipmail page for the organization owner: the purchase to confirm, or Billing for the organization. It carries identifiers only; prices are computed on the page."
               },
               "limit": {
                 "type": "object",
@@ -26201,6 +26726,8 @@
           "status_detail",
           "error",
           "resume_at",
+          "keep_fetching",
+          "last_sync_at",
           "counts",
           "bytes",
           "created_at",
@@ -26261,6 +26788,8 @@
               "running",
               "paused_throttle",
               "paused_quota",
+              "syncing",
+              "paused_auth",
               "completed",
               "failed",
               "cancelled",
@@ -26269,7 +26798,7 @@
               "undone",
               "undo_failed"
             ],
-            "description": "paused_throttle means the source provider's daily download limit was reached; the import resumes automatically at resume_at. paused_quota means the destination mailbox is out of storage."
+            "description": "paused_throttle means the source provider's daily download limit was reached; the import resumes automatically at resume_at. paused_quota means the destination mailbox is out of storage. syncing means the first import finished and Shipmail checks the source for new mail every 15 minutes. paused_auth means the source refused the stored password or sign-in; reconnect it from the dashboard."
           },
           "status_detail": {
             "type": ["string", "null"]
@@ -26280,6 +26809,15 @@
           "resume_at": {
             "type": ["string", "null"],
             "format": "date-time"
+          },
+          "keep_fetching": {
+            "type": "boolean",
+            "description": "Whether Shipmail keeps fetching new mail from the source after the first import."
+          },
+          "last_sync_at": {
+            "type": ["string", "null"],
+            "format": "date-time",
+            "description": "When Shipmail last checked the source for new mail."
           },
           "counts": {
             "type": "object",
@@ -26446,7 +26984,7 @@
                   },
                   "password": {
                     "type": "string",
-                    "description": "App password, device password, or IMAP password. Encrypted at rest, used only for this import, and deleted when it finishes."
+                    "description": "App password, device password, or IMAP password. Encrypted at rest and deleted when the import finishes, or when you stop fetching if keep_fetching is true."
                   },
                   "host": {
                     "type": "string",
@@ -26455,6 +26993,11 @@
                   "port": {
                     "type": "integer",
                     "description": "143 or 993. Defaults to 993."
+                  },
+                  "keep_fetching": {
+                    "type": "boolean",
+                    "default": false,
+                    "description": "After the import finishes, check the source every 15 minutes and copy new mail into the mailbox until you stop it with POST /mailboxes/{id}/imports/{import_id}/stop. Limits: 10 fetched accounts per mailbox and 25 per organization, 2 during the trial."
                   }
                 }
               },
@@ -26867,6 +27410,7 @@
           "not_mailable_reasons",
           "merge_fields",
           "consent_source",
+          "signup_source",
           "created_at",
           "updated_at"
         ],
@@ -26920,6 +27464,11 @@
           "consent_source": {
             "type": "string",
             "nullable": true
+          },
+          "signup_source": {
+            "type": "string",
+            "nullable": true,
+            "description": "The reader's signup source, such as `checklist`, from a signup form or the API. null when none. A signup that subscribes or resubscribes the reader, or sends a new confirmation email, sets it, null included. A reader already subscribed keeps it when they sign up again without a source."
           },
           "created_at": {
             "type": "string",
@@ -27204,6 +27753,12 @@
             "type": "string",
             "maxLength": 64,
             "nullable": true
+          },
+          "signup_source": {
+            "type": "string",
+            "pattern": "^[a-z0-9_-]{1,40}$",
+            "nullable": true,
+            "description": "A signup source such as `checklist`. A live flow whose subscribed trigger has this source starts for the subscriber, also when they are already subscribed."
           }
         }
       },
@@ -27683,6 +28238,7 @@
           "view_in_browser",
           "feed_entry_url",
           "styling_mode",
+          "topics",
           "track_engagement",
           "add_utm_tags",
           "opened_count",
@@ -27790,6 +28346,16 @@
             "enum": ["styled", "plain"],
             "default": "styled",
             "description": "styled applies Shipmail's email theme. plain sends your HTML without injected styles, width, or centering, so the reader's email client styles it."
+          },
+          "topics": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 40
+            },
+            "maxItems": 5,
+            "description": "The issue's topics. Each one is listed as an Atom category in the audience's feed and groups the issue on the newsletter website."
           },
           "track_engagement": {
             "type": "boolean",
@@ -27987,6 +28553,14 @@
             "default": "styled",
             "description": "styled applies Shipmail's email theme. plain sends your HTML without injected styles, width, or centering, so the reader's email client styles it."
           },
+          "topics": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 20,
+            "description": "Up to 5 distinct topics once duplicates are dropped, each 1 to 40 characters with a letter or a digit. Spaces are collapsed, and a topic that matches an earlier one apart from case and punctuation is dropped. Topics group issues on the audience's newsletter website, and each one is listed as an Atom category in the audience's feed."
+          },
           "track_engagement": {
             "type": "boolean",
             "description": "Track opens and clicks for this newsletter. Omit to use the audience's track_engagement_default (false unless the owner turned it on). Returns 422 validation_error when open and click tracking is not available. Can only change while the newsletter is an editable draft or a future scheduled newsletter."
@@ -28086,6 +28660,14 @@
             "enum": ["styled", "plain"],
             "default": "styled",
             "description": "styled applies Shipmail's email theme. plain sends your HTML without injected styles, width, or centering, so the reader's email client styles it."
+          },
+          "topics": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 20,
+            "description": "Replaces the topics. Omit to keep them, and send [] to remove them. Same rules as on create. A request that sets only topics works in any status, a sent or published issue included, and keeps the revision."
           },
           "track_engagement": {
             "type": "boolean",
@@ -30328,6 +30910,11 @@
               "kind": {
                 "type": "string",
                 "const": "subscribed"
+              },
+              "source": {
+                "type": ["string", "null"],
+                "pattern": "^[a-z0-9_-]{1,40}$",
+                "description": "Starts the flow only for readers who sign up with this source. Absent or null starts it for every signup. A reader who is already subscribed and signs up again with this source starts it too."
               }
             },
             "additionalProperties": false
@@ -30637,6 +31224,34 @@
                 "pattern": "^(stp_[a-zA-Z0-9]{12}|nwswstp_[a-zA-Z0-9]{24})$",
                 "default": null,
                 "description": "Where both paths continue once they run out. Null continues at the then of the next condition out, or finishes the run at the top level."
+              }
+            },
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "required": ["kind", "key", "value", "next"],
+            "description": "Set or clear a subscriber custom field. If setting a new key would exceed the 50-field limit, the flow skips the write and continues.",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "const": "set_field"
+              },
+              "key": {
+                "type": "string",
+                "pattern": "^[a-z0-9_]{1,80}$",
+                "description": "A signup field key or a key present on a subscriber in this audience. A key used in the current published version or draft can be retained after it disappears from the audience."
+              },
+              "value": {
+                "type": ["string", "null"],
+                "minLength": 1,
+                "maxLength": 500,
+                "pattern": "^[^\\r\\n\\u0000]+$",
+                "description": "A single-line string, trimmed before storage, or null to remove the key from the subscriber."
+              },
+              "next": {
+                "type": ["string", "null"],
+                "pattern": "^(stp_[a-zA-Z0-9]{12}|nwswstp_[a-zA-Z0-9]{24})$"
               }
             },
             "additionalProperties": false
@@ -32663,7 +33278,7 @@
       },
       "HeldMessage": {
         "type": "object",
-        "description": "A send held for review. The API key holds email to outside addresses for review, and at least one recipient (to, cc or bcc) is outside the organization's own verified (or verified, now degraded) domains, so the email was saved as a draft in the sending mailbox and nothing was sent. A person reviews and sends the draft from Shipmail. Nothing counts against send limits. client_reference, metadata and track_reply are kept with the draft and applied when a person sends it, even after an edit: the sent message gets the client_reference, metadata and batch_id, and track_reply: true puts the conversation in Waiting (attention_state waiting_on_them). A reply's archive: true is kept the same way and archives the conversation once the person's send is confirmed. A repeated client_reference answers with the first hold and saves no second draft, even after the draft was discarded; once a person sent the draft from Shipmail, it answers with the sent message instead. A retry with the same Idempotency-Key returns this same result.",
+        "description": "A send held for review. The API key holds email to outside addresses for review, and at least one recipient (to, cc or bcc) is outside the organization's own verified (or verified, now degraded) domains, so the email was saved as a draft in the sending mailbox and nothing was sent. A person reviews and sends the draft from Shipmail. Nothing counts against send limits. client_reference, metadata and track_reply are kept with the draft and applied when a person sends it, even after an edit: the sent message gets the client_reference, metadata and batch_id, and track_reply: true puts the conversation in Waiting (attention_state waiting_on_them). A reply's archive: true is kept the same way and archives the conversation once the person's send is confirmed. A repeated client_reference answers with the first hold and saves no second draft, even after the draft was discarded; once a person sent the draft from Shipmail, it answers with the sent message instead. A retry with the same Idempotency-Key returns this same result. If the API reports an unavailable stored response (409 without Retry-After), check whether the operation completed before submitting it again with any key.",
         "required": [
           "object",
           "status",
@@ -33334,6 +33949,27 @@
           }
         }
       },
+      "OwnerLoginMailboxAuthorizationError": {
+        "description": "Insufficient permissions, including the owner_login_address refusal when a non-Owner tries to delete or suspend a mailbox that receives the Owner's login email.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            },
+            "examples": {
+              "owner_login_address": {
+                "value": {
+                  "error": {
+                    "type": "authorization_error",
+                    "message": "Only the organization owner can change this, because it can receive mail for an address the owner signs in with.",
+                    "request_id": "req_123"
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
       "AuthorizationError": {
         "description": "Insufficient permissions.",
         "content": {
@@ -33345,7 +33981,7 @@
         }
       },
       "ServiceUnavailableError": {
-        "description": "The mail server is briefly unavailable, for example during a restart. Retry after the seconds in Retry-After.",
+        "description": "The mail server is briefly unavailable, for example during a restart, or the mailbox is being deleted. Retry after the seconds in Retry-After. A mailbox whose deletion completes then answers 404.",
         "headers": {
           "Retry-After": {
             "schema": {

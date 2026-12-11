@@ -1,5 +1,13 @@
 import type { CallToolResult } from "@modelcontextprotocol/server";
-import { ReconciliationRequiredError, ShipmailError, ValidationError } from "shipmail";
+import {
+  ConflictError,
+  type ErrorDetail,
+  QuotaExceededError,
+  RateLimitError,
+  ReconciliationRequiredError,
+  ShipmailError,
+  ValidationError,
+} from "shipmail";
 
 import type { LongStringField } from "./sanitize.js";
 import { sanitizeRecord, sanitizeString, sanitizeValue } from "./sanitize.js";
@@ -61,7 +69,7 @@ function formatShipmailError(error: ShipmailError): string {
     parts.push("Shipmail request failed. Contact Shipmail support if the problem continues.");
   }
   if (
-    error.retryable &&
+    !error.outcomeUnknown &&
     error.retryAfter !== undefined &&
     Number.isSafeInteger(Math.ceil(error.retryAfter)) &&
     error.retryAfter >= 0
@@ -82,8 +90,13 @@ function formatShipmailError(error: ShipmailError): string {
   if (error instanceof ReconciliationRequiredError && error.messageId) {
     parts.push(`message_id=${sanitizeString(error.messageId, 200)}`);
   }
+  const permissionUrl =
+    isSafeMessage && error.code === "insufficient_scope"
+      ? permissionRequestUrl(error.message)
+      : null;
+  if (permissionUrl) parts.push(`permission_url=${permissionUrl}`);
   // A refusal the organization owner can lift in Shipmail. The agent passes the link to the person
-  // and retries with a new idempotency key once the owner confirmed; it never pays itself.
+  // and retries once the owner confirmed; it never pays itself.
   const actionUrl = isSafeMessage ? safeActionUrl(error.actionUrl) : null;
   if (actionUrl) {
     if (error.reason) parts.push(`reason=${sanitizeString(error.reason, 64)}`);
@@ -101,15 +114,63 @@ function formatShipmailError(error: ShipmailError): string {
       })}`,
     );
   }
-  if (isSafeMessage && error instanceof ValidationError && error.details?.length) {
-    const fields = error.details
-      .map((detail) => sanitizeString(detail.field, 100))
-      .filter((field) => field.length > 0)
-      .slice(0, 25)
-      .join(", ");
-    if (fields.length > 0) parts.push(`fields=${fields}`);
+  const details = isSafeMessage ? errorDetails(error) : undefined;
+  if (details?.length) {
+    if (error instanceof ValidationError) {
+      const fields = details
+        .map((detail) => sanitizeString(detail.field, 100))
+        .filter((field) => field.length > 0)
+        .slice(0, 25)
+        .join(", ");
+      if (fields.length > 0) parts.push(`fields=${fields}`);
+    }
+    const codes = [
+      ...new Set(
+        details.flatMap((detail) =>
+          typeof detail.code === "string" && DETAIL_CODE.test(detail.code) ? [detail.code] : [],
+        ),
+      ),
+    ].slice(0, 25);
+    if (codes.length > 0) parts.push(`codes=${codes.join(",")}`);
   }
   return parts.join(" | ");
+}
+
+const DETAIL_CODE = /^[a-z0-9_.-]{1,64}$/i;
+
+function errorDetails(error: ShipmailError): readonly ErrorDetail[] | undefined {
+  if (
+    error instanceof ValidationError ||
+    error instanceof ConflictError ||
+    error instanceof RateLimitError ||
+    error instanceof QuotaExceededError
+  ) {
+    return error.details;
+  }
+  return undefined;
+}
+
+// The server ends an insufficient_scope message with the link a person opens to grant the scope.
+// It is printed on its own so the message length cap cannot cut it.
+function permissionRequestUrl(message: string): string | null {
+  const match = /https:\/\/\S+$/.exec(message.trim());
+  if (!match) return null;
+  let parsed: URL;
+  try {
+    parsed = new URL(match[0]);
+  } catch {
+    return null;
+  }
+  const target = parsed.searchParams.get("to");
+  if (
+    parsed.origin !== "https://shipmail.to" ||
+    parsed.username ||
+    parsed.password ||
+    parsed.pathname !== "/open" ||
+    !target?.startsWith("/developer/")
+  )
+    return null;
+  return sanitizeString(parsed.href, 1000);
 }
 
 function safeActionUrl(value: string | undefined): string | null {

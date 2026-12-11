@@ -48,7 +48,7 @@ import {
   withPositions,
 } from "./mailbox-rule-tools.js";
 import { NEWSLETTER_ASSET_UPLOADER_RESOURCE_URI } from "./newsletter-asset-component.js";
-import { openOutputSchema, withCachedJsonSchema } from "./output-schema.js";
+import { publishedInputSchema } from "./published-schema.js";
 import {
   errorResult,
   jsonResult,
@@ -90,6 +90,7 @@ import {
   calendarEventOutputSchema,
   calendarEventsOutputSchema,
   calendarInvitationResponseOutputSchema,
+  calendarsOutputSchema,
   composeMessageWithFileInputSchema,
   confirmationResendOutputSchema,
   createAudienceInputSchema,
@@ -199,6 +200,7 @@ import {
   listBookingPagesInputSchema,
   listBookingsInputSchema,
   listCalendarEventsInputSchema,
+  listCalendarsInputSchema,
   listCustomersInputSchema,
   listDomainsInputSchema,
   listEventQueueEventsInputSchema,
@@ -412,7 +414,10 @@ export type ToolRegistrationResult = {
 };
 
 const REPLY_DRAFT_HTML_RULES =
-  "Supported HTML: p, br, strong/b, em/i, u, s, a (http, https, mailto, tel), ul, ol, li, blockquote, code, pre, h2, h3, span/mark with the composer's styles, and inline cid: images. h1 becomes h2. Tables and h4-h6 are not supported: their text stays as paragraphs and removed_formatting lists them ('table' for any table part, 'h4', ...), as it lists other dropped elements such as script, style or iframe. Attributes and inline styles outside the composer set are dropped and not reported. Paragraphs are already spaced like the Shipmail composer, so do not add <p><br></p> between them. When html is given without text, the text part is derived from it.";
+  "HTML: p, br, strong, b, em, i, u, s, a, ul, ol, li, blockquote, code, pre, h2, h3, mark, styled span, cid: images. h1 becomes h2. script, style, textarea, option, noscript, title and head are dropped with their text. Other tags, such as tables, become paragraphs, listed in removed_formatting. No <p><br></p> spacers. html alone derives text.";
+
+const HELD_SEND_RULES =
+  "If the key holds email to outside addresses for review and a recipient is outside the organization's domains, the result has held_message and nothing is sent: tell the user a person must send it. Held sends refuse scheduled_at and headers.";
 
 // All MCP tools are prefixed `shipmail_` so they cannot be shadowed or
 // confused with same-named tools registered by peer MCP servers in the same
@@ -470,6 +475,7 @@ const SESSION_LIMITS: Readonly<Record<string, number>> = {
   shipmail_update_transactional_sender: 20,
   shipmail_create_mailbox_import: 5,
   shipmail_cancel_mailbox_import: 10,
+  shipmail_stop_import_sync: 10,
   shipmail_resume_mailbox_import: 10,
   shipmail_restore_mailbox_import: 10,
   shipmail_undo_mailbox_import: 10,
@@ -726,6 +732,11 @@ function logToolCall(name: string, durationMs: number, error?: ShipmailError | E
 // connections never see the parameter: there is nothing to disambiguate.
 export type GrantedOrganization = { readonly id: string; readonly name: string };
 
+// Module constants, not inline literals: the hosted server registers every tool on each request,
+// and a new schema object misses the JSON Schema caches.
+const emptyInputSchema = z.object({});
+const strictEmptyInputSchema = z.object({}).strict();
+
 function organizationField(organizationIds: readonly string[]): z.ZodOptional<z.ZodString> {
   return z
     .string()
@@ -735,22 +746,49 @@ function organizationField(organizationIds: readonly string[]): z.ZodOptional<z.
     );
 }
 
-function withOrganizationParam<T>(inputSchema: T, organizationIds: readonly string[]): T {
-  if (organizationIds.length < 2) return inputSchema;
-  if (inputSchema === undefined || typeof inputSchema !== "object" || inputSchema === null) {
-    return inputSchema;
-  }
+// The hosted server is rebuilt for every request. Without this memo a connection with several
+// organizations extended every tool schema again on each request, so publishedInputSchema never
+// hit: tools/list spent 20 to 30 ms converting schemas, and Zod compiled each new schema again on
+// its first parse.
+const MAX_ORGANIZATION_SETS_PER_SCHEMA = 64;
+const organizationSchemas = new WeakMap<object, Map<string, unknown>>();
 
+function withOrganizationParam<T>(inputSchema: T, organizationIds: readonly string[]): T;
+function withOrganizationParam(inputSchema: unknown, organizationIds: readonly string[]): unknown {
+  if (organizationIds.length < 2) return inputSchema;
+  if (typeof inputSchema !== "object" || inputSchema === null) return inputSchema;
+
+  const key = organizationIds.join("\n");
+  let bySet = organizationSchemas.get(inputSchema);
+  if (!bySet) {
+    bySet = new Map();
+    organizationSchemas.set(inputSchema, bySet);
+  }
+  const cached = bySet.get(key);
+  if (cached !== undefined) return cached;
+
+  const extended = extendWithOrganizationParam(inputSchema, organizationIds);
+  if (bySet.size >= MAX_ORGANIZATION_SETS_PER_SCHEMA) {
+    const oldest = bySet.keys().next();
+    if (!oldest.done) bySet.delete(oldest.value);
+  }
+  bySet.set(key, extended);
+  return extended;
+}
+
+function extendWithOrganizationParam(
+  inputSchema: object,
+  organizationIds: readonly string[],
+): unknown {
   // Tools declare inputs either as a whole Zod object or as a bare field map. Zod objects have to
   // be extended rather than spread: spreading one copies its internals and produces a broken
   // schema, which is how this silently added the parameter to nothing at all.
   if ("_def" in inputSchema || "~standard" in inputSchema) {
-    const schema = inputSchema as { extend?: (shape: Record<string, unknown>) => unknown };
-    if (typeof schema.extend !== "function") return inputSchema;
-    return schema.extend({ organization_id: organizationField(organizationIds) }) as T;
+    if (!("extend" in inputSchema) || typeof inputSchema.extend !== "function") return inputSchema;
+    return inputSchema.extend({ organization_id: organizationField(organizationIds) });
   }
 
-  return { ...inputSchema, organization_id: organizationField(organizationIds) } as T;
+  return { ...inputSchema, organization_id: organizationField(organizationIds) };
 }
 
 // When a connection holds grants for several organizations, every tool takes an optional
@@ -788,24 +826,26 @@ export function registerTools(
       if (!capability) {
         throw new Error(`MCP tool ${name} has no capability registry entry.`);
       }
+      const additionalScope = capability.conditionalScope;
+      const description = additionalScope
+        ? `${config.description ?? ""} Also requires ${additionalScope.scope} when ${additionalScope.when}.`.trim()
+        : config.description;
 
+      // The output schema is not published: it would quadruple tools/list (published-schema.ts).
+      // runTool still validates every result against it.
+      const { outputSchema: _validatedAtRuntime, ...published } = config;
       return rawServer.registerTool(
         name,
         {
-          ...config,
-          ...(config.description === undefined ? {} : { description: config.description }),
+          ...published,
+          ...(description === undefined ? {} : { description }),
           ...(config.inputSchema === undefined
             ? {}
             : {
-                inputSchema: withCachedJsonSchema(
+                inputSchema: publishedInputSchema(
                   withOrganizationParam(config.inputSchema, organizationIds),
                 ),
               }),
-          // Every tool's published output schema is opened here rather than at each declaration, so
-          // a field added to a response can never break a client holding an older schema.
-          ...(config.outputSchema === undefined
-            ? {}
-            : { outputSchema: openOutputSchema(config.outputSchema) }),
           annotations: {
             ...config.annotations,
             ...capability.annotations,
@@ -921,6 +961,7 @@ export function registerTools(
       scopes: readonly string[];
       constraints: Awaited<ReturnType<typeof client.capabilities.get>>["constraints"];
     };
+    limits?: Awaited<ReturnType<typeof client.capabilities.get>>["limits"];
   }> {
     // On a connection with several organizations this server answers for the first one only, so
     // its plan and scopes would be reported as the whole connection's.
@@ -948,6 +989,7 @@ export function registerTools(
               scopes: capabilities.value.scopes,
               constraints: capabilities.value.constraints,
             },
+            limits: capabilities.value.limits,
           }
         : {}),
     };
@@ -959,7 +1001,7 @@ export function registerTools(
       {
         title: "Shipmail API Status",
         description:
-          "Return Shipmail API health, the organization this connection acts for with its plan and mailbox access, and the credential's scopes and resource limits. On a connection with several organizations it lists them instead, and takes no organization_id: read one organization's access with the organization access tool and its organization_id. Call it before other work.",
+          "API health, organization, plan, scopes, limits and usage. With several organizations, lists them.",
         outputSchema: statusOutputSchema,
         annotations: { readOnlyHint: true, openWorldHint: false },
       },
@@ -987,8 +1029,7 @@ export function registerTools(
       "shipmail_search_docs",
       {
         title: "Search Shipmail Docs",
-        description:
-          "Search the public Shipmail documentation for how-to questions about Shipmail. Cite the returned page URL when you use a result.",
+        description: "Search the Shipmail docs.",
         inputSchema: searchDocsInputSchema,
         outputSchema: searchDocsOutputSchema,
         annotations: { readOnlyHint: true, openWorldHint: false },
@@ -1006,9 +1047,9 @@ export function registerTools(
       {
         title: "Get Organization Access",
         description:
-          "Check whether the organization can create mailboxes now: plan, has_access, trial state and end, trial eligibility, mailbox limit and usage, and whether newsletters are allowed. Poll it after the owner opens the billing link: access appears once Shipmail has recorded the payment. Never choose or pay for a plan yourself.",
+          "Plan, access, trial and limits. After the owner opens the billing link, poll until paid. Never choose or pay for a plan.",
         // Empty, so a connection with several organizations adds organization_id to it.
-        inputSchema: z.object({}),
+        inputSchema: emptyInputSchema,
         outputSchema: organizationAccessOutputSchema,
         annotations: { readOnlyHint: true, openWorldHint: false },
       },
@@ -1024,8 +1065,7 @@ export function registerTools(
       "shipmail_get_organization",
       {
         title: "Get Organization",
-        description:
-          "Get the organization's name and default_timezone. Calendar availability and timed event creation use that zone when neither the request nor the calendar of the person behind the credential names one; null means Etc/UTC.",
+        description: "Name and default_timezone, the calendar fallback zone; null means Etc/UTC.",
         outputSchema: organizationOutputSchema,
         annotations: { readOnlyHint: true, openWorldHint: false },
       },
@@ -1041,8 +1081,7 @@ export function registerTools(
       "shipmail_update_organization",
       {
         title: "Update Organization",
-        description:
-          "Set the organization's default_timezone (an IANA zone such as Europe/Paris), or null to clear it. Only works when the person behind the credential is an Owner or Admin; otherwise it returns 403.",
+        description: "IANA zone, or null to clear. Owner or Admin only.",
         inputSchema: updateOrganizationInputSchema,
         outputSchema: organizationOutputSchema,
         annotations: {
@@ -1068,7 +1107,7 @@ export function registerTools(
       {
         title: "Get Organization AI Settings",
         description:
-          "Get the organization's AI switches: models_enabled (AI features) and automatic_send_enabled (automations may send AI-drafted replies without review), plus effective, which says whether each is in effect now. Shipmail can hold either off for every organization.",
+          "models_enabled, automatic_send_enabled (AI replies sent without review) and whether each is in effect.",
         outputSchema: organizationAiSettingsOutputSchema,
         annotations: { readOnlyHint: true, openWorldHint: false },
       },
@@ -1086,8 +1125,7 @@ export function registerTools(
       "shipmail_update_organization_ai_settings",
       {
         title: "Update Organization AI Settings",
-        description:
-          "Turn the organization's AI features (models_enabled) on or off. automatic_send_enabled is read-only and cannot be changed here. Only works when the person behind the credential is an Owner or Admin. Change these only when the user asks.",
+        description: "Turn models_enabled on or off, only when the user asks. Owner or Admin only.",
         inputSchema: updateOrganizationAiSettingsInputSchema,
         outputSchema: organizationAiSettingsOutputSchema,
         annotations: {
@@ -1119,7 +1157,7 @@ export function registerTools(
       "shipmail_list_domains",
       {
         title: "List Domains",
-        description: "List domains in the authenticated Shipmail organization.",
+        description: "List domains.",
         inputSchema: listDomainsInputSchema,
         outputSchema: domainsOutputSchema,
         annotations: { readOnlyHint: true, openWorldHint: false },
@@ -1136,7 +1174,7 @@ export function registerTools(
       "shipmail_get_domain",
       {
         title: "Get Domain",
-        description: "Fetch one domain, including verification state and registration metadata.",
+        description: "Get a domain with verification state.",
         inputSchema: getByIdInputSchema,
         outputSchema: domainOutputSchema,
         annotations: { readOnlyHint: true, openWorldHint: false },
@@ -1153,8 +1191,7 @@ export function registerTools(
       "shipmail_get_domain_dns_records",
       {
         title: "Get Domain DNS Records",
-        description:
-          "Return the DNS records Shipmail requires for this domain and live observed values for propagation diagnostics. A connected domain needs four: MX, SPF, DKIM and DMARC. A domain bought through Shipmail also lists two mail-subdomain records, which Shipmail adds itself. This does not update domain state.",
+        description: "DNS records the domain needs, with live observed values.",
         inputSchema: getByIdInputSchema,
         outputSchema: domainDnsRecordsOutputSchema,
         annotations: { readOnlyHint: true, openWorldHint: true },
@@ -1171,8 +1208,7 @@ export function registerTools(
       "shipmail_get_domain_health",
       {
         title: "Get Domain Health",
-        description:
-          "Get a domain's health: whether its MX, SPF, DKIM and DMARC records pass, whether Spamhaus lists the domain, and the last 30 days of delivery from its mailboxes, split by recipient provider (Gmail, Outlook, Yahoo, iCloud, other).",
+        description: "MX, SPF, DKIM, DMARC, Spamhaus and 30 days of delivery by provider.",
         inputSchema: getByIdInputSchema,
         outputSchema: domainHealthOutputSchema,
         annotations: { readOnlyHint: true, openWorldHint: false },
@@ -1189,8 +1225,7 @@ export function registerTools(
       "shipmail_create_domain",
       {
         title: "Create Domain",
-        description:
-          "Add an existing domain to Shipmail. This does not purchase a domain; it creates DNS records and verification state.",
+        description: "Add a domain you own. Buys nothing.",
         inputSchema: createDomainInputSchema,
         outputSchema: domainOutputSchema,
         annotations: {
@@ -1212,8 +1247,7 @@ export function registerTools(
       "shipmail_update_domain",
       {
         title: "Update Domain",
-        description:
-          "Set the public booking name or route unmatched mail for a verified domain to any active mailbox in the same organization, including a mailbox on another domain. Changing the catch-all retargets all unmatched-recipient mail.",
+        description: "Set the public booking name or the catch-all mailbox.",
         inputSchema: updateDomainInputSchema,
         outputSchema: domainOutputSchema,
         annotations: {
@@ -1242,7 +1276,7 @@ export function registerTools(
       "shipmail_upload_domain_logo",
       {
         title: "Upload Domain Logo",
-        description: "Replace a domain's public logo with a PNG or JPEG image up to 1 MiB.",
+        description: "PNG or JPEG up to 1 MiB.",
         inputSchema: uploadDomainLogoInputSchema,
         outputSchema: domainLogoOutputSchema,
         annotations: {
@@ -1264,7 +1298,7 @@ export function registerTools(
       "shipmail_remove_domain_logo",
       {
         title: "Remove Domain Logo",
-        description: "Remove the public logo from a domain.",
+        description: "Remove a domain's public logo.",
         inputSchema: getByIdInputSchema,
         outputSchema: acknowledgmentOutputSchema,
         annotations: {
@@ -1287,8 +1321,7 @@ export function registerTools(
       "shipmail_delete_domain",
       {
         title: "Delete Domain",
-        description:
-          "Delete a domain from Shipmail. This is destructive and cascades related mailboxes and settings.",
+        description: "Delete a domain with its mailboxes and settings.",
         inputSchema: getByIdInputSchema,
         outputSchema: acknowledgmentOutputSchema,
         annotations: {
@@ -1311,8 +1344,7 @@ export function registerTools(
       "shipmail_verify_domain",
       {
         title: "Verify Domain",
-        description:
-          "Check current DNS and outbound verification for a domain. This may update Shipmail verification state.",
+        description: "Recheck DNS and verification now.",
         inputSchema: idempotentByIdInputSchema,
         outputSchema: verificationOutputSchema,
         annotations: {
@@ -1334,8 +1366,7 @@ export function registerTools(
       "shipmail_search_domains",
       {
         title: "Search Domains",
-        description:
-          "Search available domains through Shipmail. This is read-only and does not purchase anything.",
+        description: "Search domains to buy. Buys nothing.",
         inputSchema: searchDomainsInputSchema,
         outputSchema: domainSearchOutputSchema,
         annotations: { readOnlyHint: true, openWorldHint: true },
@@ -1352,7 +1383,7 @@ export function registerTools(
       "shipmail_list_mailboxes",
       {
         title: "List Mailboxes",
-        description: "List mailboxes, optionally filtered by domain.",
+        description: "List mailboxes.",
         inputSchema: listMailboxesInputSchema,
         outputSchema: mailboxesOutputSchema,
         annotations: { readOnlyHint: true, openWorldHint: false },
@@ -1369,7 +1400,7 @@ export function registerTools(
       "shipmail_get_mailbox",
       {
         title: "Get Mailbox",
-        description: "Fetch mailbox metadata and auto-reply settings.",
+        description: "Get a mailbox with auto-reply settings.",
         inputSchema: getByIdInputSchema,
         outputSchema: mailboxOutputSchema,
         annotations: { readOnlyHint: true, openWorldHint: false },
@@ -1386,8 +1417,7 @@ export function registerTools(
       "shipmail_list_mailbox_app_passwords",
       {
         title: "List Mailbox App Passwords",
-        description:
-          "List app-password metadata for one mailbox. Secret values are never returned by this read operation.",
+        description: "List app passwords, without secrets.",
         inputSchema: getByIdInputSchema,
         outputSchema: mailboxAppPasswordsOutputSchema,
         annotations: { readOnlyHint: true, openWorldHint: false },
@@ -1406,8 +1436,7 @@ export function registerTools(
       "shipmail_create_mailbox_app_password",
       {
         title: "Create Mailbox App Password",
-        description:
-          "Create a revocable mailbox credential for an email client. The secret appears once in the tool result.",
+        description: "Create an app password. The secret is shown once.",
         inputSchema: createMailboxAppPasswordInputSchema,
         outputSchema: createdMailboxAppPasswordOutputSchema,
         annotations: {
@@ -1437,8 +1466,7 @@ export function registerTools(
       "shipmail_revoke_mailbox_app_password",
       {
         title: "Revoke Mailbox App Password",
-        description:
-          "Permanently revoke one mailbox app password. The associated client will lose access immediately.",
+        description: "Revoke an app password at once.",
         inputSchema: revokeMailboxAppPasswordInputSchema,
         outputSchema: acknowledgmentOutputSchema,
         annotations: {
@@ -1461,8 +1489,7 @@ export function registerTools(
       "shipmail_list_smtp_credentials",
       {
         title: "List SMTP Credentials",
-        description:
-          "List the active SMTP credentials of the organization's transactional senders, newest first, or of one sender with from. Passwords are never returned.",
+        description: "List active SMTP credentials, newest first. No passwords.",
         inputSchema: listSmtpCredentialsInputSchema,
         outputSchema: smtpCredentialsOutputSchema,
         annotations: { readOnlyHint: true, openWorldHint: false },
@@ -1480,7 +1507,7 @@ export function registerTools(
       {
         title: "Create SMTP Credential",
         description:
-          "Create an SMTP credential that sends as one transactional sender's address, for an SMTP client such as Supabase Auth. Its messages count as transactional email from that sender, like an API send. A sender has at most 5. The password appears once in the tool result.",
+          "SMTP login for a transactional sender. At most 5 per sender. The password is shown once.",
         inputSchema: createSmtpCredentialInputSchema,
         outputSchema: createdSmtpCredentialOutputSchema,
         annotations: {
@@ -1502,8 +1529,7 @@ export function registerTools(
       "shipmail_revoke_smtp_credential",
       {
         title: "Revoke SMTP Credential",
-        description:
-          "Permanently revoke one SMTP credential. SMTP clients that use it can no longer send.",
+        description: "Revoke an SMTP credential at once.",
         inputSchema: revokeSmtpCredentialInputSchema,
         outputSchema: acknowledgmentOutputSchema,
         annotations: {
@@ -1526,8 +1552,7 @@ export function registerTools(
       "shipmail_list_transactional_domains",
       {
         title: "List Transactional Domains",
-        description:
-          "List the organization's transactional sending subdomains with their status and the DNS records to publish.",
+        description: "List transactional subdomains with DNS records.",
         inputSchema: listTransactionalDomainsInputSchema,
         outputSchema: transactionalDomainsOutputSchema,
         annotations: { readOnlyHint: true, openWorldHint: false },
@@ -1549,7 +1574,7 @@ export function registerTools(
       {
         title: "Create Transactional Domain",
         description:
-          "Step 1 of transactional email setup: create a sending subdomain (such as mail.example.com) of a verified domain of the organization. Returns dns_records to publish at the DNS host; then verify the domain, create a transactional sender on it, and send with a message send or an SMTP credential. Calling it again with the same values resumes a setup that stopped part way.",
+          "Setup step 1: a subdomain of a verified domain. Publish dns_records. Same values resume a setup.",
         inputSchema: createTransactionalDomainInputSchema,
         outputSchema: transactionalDomainOutputSchema,
         annotations: {
@@ -1578,8 +1603,7 @@ export function registerTools(
       "shipmail_get_transactional_domain",
       {
         title: "Get Transactional Domain",
-        description:
-          "Get one transactional sending subdomain with its status and the DNS records to publish.",
+        description: "Get a transactional subdomain with DNS records.",
         inputSchema: getTransactionalDomainInputSchema,
         outputSchema: transactionalDomainOutputSchema,
         annotations: { readOnlyHint: true, openWorldHint: false },
@@ -1596,8 +1620,7 @@ export function registerTools(
       "shipmail_verify_transactional_domain",
       {
         title: "Verify Transactional Domain",
-        description:
-          "Step 2 of transactional email setup, after the dns_records are published: check them now and return the domain with the status of each. DNS can take minutes to propagate; call again later while the status is not verified. Once verified, create a transactional sender on it.",
+        description: "Setup step 2: check dns_records until verified.",
         inputSchema: transactionalDomainByIdInputSchema,
         outputSchema: transactionalDomainOutputSchema,
         annotations: {
@@ -1626,8 +1649,7 @@ export function registerTools(
       "shipmail_delete_transactional_domain",
       {
         title: "Delete Transactional Domain",
-        description:
-          "Delete a transactional sending subdomain. Refused while any sender uses it, even one turned off. Contact support to remove it.",
+        description: "Refused while any sender, even disabled, uses it.",
         inputSchema: transactionalDomainByIdInputSchema,
         outputSchema: acknowledgmentOutputSchema,
         annotations: {
@@ -1650,8 +1672,7 @@ export function registerTools(
       "shipmail_list_transactional_senders",
       {
         title: "List Transactional Senders",
-        description:
-          "List the organization's transactional senders whose reply mailbox this key can reach, or only those on one domain with domain_id.",
+        description: "List transactional senders this key can reach.",
         inputSchema: listTransactionalSendersInputSchema,
         outputSchema: transactionalSendersOutputSchema,
         annotations: { readOnlyHint: true, openWorldHint: false },
@@ -1675,7 +1696,7 @@ export function registerTools(
       {
         title: "Create Transactional Sender",
         description:
-          "Step 3 of transactional email setup, once the transactional domain is verified: create a sender address such as hello@mail.example.com. Replies go to the chosen mailbox. Then send from the address with a message send (the first one to your own address is the test send) or create an SMTP credential for it.",
+          "Setup step 3: a sender address on a verified transactional domain. Replies go to mailbox_id.",
         inputSchema: createTransactionalSenderInputSchema,
         outputSchema: transactionalSenderOutputSchema,
         annotations: {
@@ -1704,7 +1725,7 @@ export function registerTools(
       "shipmail_get_transactional_sender",
       {
         title: "Get Transactional Sender",
-        description: "Get one transactional sender with its address, reply mailbox, and state.",
+        description: "Get a transactional sender.",
         inputSchema: getTransactionalSenderInputSchema,
         outputSchema: transactionalSenderOutputSchema,
         annotations: { readOnlyHint: true, openWorldHint: false },
@@ -1722,7 +1743,7 @@ export function registerTools(
       {
         title: "Update Transactional Sender",
         description:
-          "Change a transactional sender: state disabled turns it off and active turns it back on, mailbox_id moves it to another reply mailbox, refuse_disposable refuses throwaway recipient domains. A move applies first. There is no delete; turn a sender off instead.",
+          "Disable, enable, move replies to mailbox_id (applied first) or refuse disposable domains.",
         inputSchema: updateTransactionalSenderInputSchema,
         outputSchema: transactionalSenderOutputSchema,
         annotations: {
@@ -1755,8 +1776,7 @@ export function registerTools(
       "shipmail_suspend_mailbox",
       {
         title: "Suspend Mailbox",
-        description:
-          "Manually suspend a mailbox. Authentication, sending, receiving, and Assistant automation execution are blocked until the manual suspension is removed.",
+        description: "Block login, sending, receiving and automations until resumed.",
         inputSchema: idempotentByIdInputSchema,
         outputSchema: mailboxOutputSchema,
         annotations: {
@@ -1778,8 +1798,7 @@ export function registerTools(
       "shipmail_resume_mailbox",
       {
         title: "Resume Mailbox",
-        description:
-          "Remove a mailbox's manual suspension. Billing, security, reputation, or AWS restrictions remain active independently.",
+        description: "Remove a manual suspension. Other holds stay.",
         inputSchema: idempotentByIdInputSchema,
         outputSchema: mailboxOutputSchema,
         annotations: {
@@ -1802,7 +1821,7 @@ export function registerTools(
       {
         title: "Create Mailbox",
         description:
-          "Create a mailbox on an existing domain. With generate_password, nobody learns the password: tell the user to set one in Shipmail > Mailboxes before they connect a mail app. With password, first ask the user where they will save it, then give it to them once the mailbox exists; Shipmail never shows it again.",
+          "With generate_password, the user sets a password in Shipmail > Mailboxes. With password, ask where they will save it, then give it once.",
         inputSchema: createMailboxInputSchema,
         outputSchema: mailboxOutputSchema,
         annotations: {
@@ -1840,8 +1859,7 @@ export function registerTools(
       "shipmail_create_mailbox_export",
       {
         title: "Export Mailbox",
-        description:
-          "Create a private ZIP snapshot of one mailbox. The export runs in the background and returns a short-lived download URL when complete.",
+        description: "Start a ZIP export in the background.",
         inputSchema: idempotentByIdInputSchema,
         outputSchema: mailboxExportOutputSchema,
         annotations: {
@@ -1863,8 +1881,7 @@ export function registerTools(
       "shipmail_get_mailbox_export",
       {
         title: "Get Mailbox Export",
-        description:
-          "Read one mailbox export job. A completed response includes a private download URL that expires in at most five minutes.",
+        description: "Read an export. Its download URL lasts five minutes.",
         inputSchema: mailboxExportScopedInputSchema,
         outputSchema: mailboxExportOutputSchema,
         annotations: { readOnlyHint: true, openWorldHint: true },
@@ -1882,7 +1899,7 @@ export function registerTools(
       {
         title: "Import a Mailbox",
         description:
-          "Start an IMAP import from another provider into a Shipmail mailbox. The source accepts an app, device, or IMAP password. Outlook imports require the dashboard's Microsoft sign-in. Imports run in the background.",
+          "Start a background IMAP import. Outlook needs the dashboard's Microsoft sign-in.",
         inputSchema: createMailboxImportInputSchema,
         outputSchema: importOutputSchema,
         annotations: {
@@ -1892,7 +1909,18 @@ export function registerTools(
           openWorldHint: false,
         },
       },
-      async ({ id, provider, email, password, host, port, range, include_spam, include_trash }) =>
+      async ({
+        id,
+        provider,
+        email,
+        password,
+        host,
+        port,
+        range,
+        include_spam,
+        include_trash,
+        keep_fetching,
+      }) =>
         runTool("shipmail_create_mailbox_import", importOutputSchema, async () => ({
           import: await client.mailboxes.createImport(id, {
             source: {
@@ -1902,6 +1930,7 @@ export function registerTools(
               password,
               ...(host !== undefined ? { host } : {}),
               ...(port !== undefined ? { port } : {}),
+              ...(keep_fetching !== undefined ? { keep_fetching } : {}),
             },
             options: {
               ...(range !== undefined ? { range } : {}),
@@ -1918,7 +1947,7 @@ export function registerTools(
       "shipmail_list_mailbox_imports",
       {
         title: "List Mailbox Imports",
-        description: "List recent imports for a mailbox with their status and counters.",
+        description: "List a mailbox's imports.",
         inputSchema: getByIdInputSchema,
         outputSchema: importsOutputSchema,
         annotations: { readOnlyHint: true, openWorldHint: false },
@@ -1935,7 +1964,7 @@ export function registerTools(
       "shipmail_get_mailbox_import",
       {
         title: "Get Mailbox Import",
-        description: "Fetch one import with live progress counters and the per-folder report.",
+        description: "Get an import with progress and folder report.",
         inputSchema: importScopedInputSchema,
         outputSchema: importOutputSchema,
         annotations: { readOnlyHint: true, openWorldHint: false },
@@ -1952,8 +1981,7 @@ export function registerTools(
       "shipmail_cancel_mailbox_import",
       {
         title: "Cancel Mailbox Import",
-        description:
-          "Stop a running import. Mail already imported stays in the mailbox. Uploaded source files and the durable cursor are retained.",
+        description: "Cancel an import. Imported mail stays.",
         inputSchema: importScopedInputSchema,
         outputSchema: importOutputSchema,
         annotations: {
@@ -1970,13 +1998,34 @@ export function registerTools(
     );
   });
 
+  registerIfAllowed("shipmail_stop_import_sync", () => {
+    server.registerTool(
+      "shipmail_stop_import_sync",
+      {
+        title: "Stop Fetching From an Import Source",
+        description: "Stop fetching and delete the stored credential. Fetched mail stays.",
+        inputSchema: importScopedInputSchema,
+        outputSchema: importOutputSchema,
+        annotations: {
+          readOnlyHint: false,
+          destructiveHint: false,
+          idempotentHint: true,
+          openWorldHint: false,
+        },
+      },
+      async ({ id, import_id }) =>
+        runTool("shipmail_stop_import_sync", importOutputSchema, async () => ({
+          import: await client.mailboxes.stopImportSync(id, import_id),
+        })),
+    );
+  });
+
   registerIfAllowed("shipmail_resume_mailbox_import", () => {
     server.registerTool(
       "shipmail_resume_mailbox_import",
       {
         title: "Resume Mailbox Import",
-        description:
-          "Resume a stopped uploaded-file import from its durable cursor without uploading the source again.",
+        description: "Resume a stopped uploaded-file import.",
         inputSchema: importScopedInputSchema,
         outputSchema: importOutputSchema,
         annotations: {
@@ -1999,7 +2048,7 @@ export function registerTools(
       {
         title: "Restore Mailbox Import Source",
         description:
-          "Rebind matching staged replacement files to a cancelled or failed uploaded import. The same import job resumes from its durable cursor.",
+          "Attach staged replacement files to a cancelled or failed import and resume it.",
         inputSchema: restoreMailboxImportInputSchema,
         outputSchema: importOutputSchema,
         annotations: {
@@ -2021,8 +2070,7 @@ export function registerTools(
       "shipmail_undo_mailbox_import",
       {
         title: "Undo Mailbox Import",
-        description:
-          "Queue deletion of messages created by an import. Mail that already existed in the mailbox is not touched.",
+        description: "Delete messages an import created. Older mail stays.",
         inputSchema: importScopedInputSchema,
         outputSchema: importOutputSchema,
         annotations: {
@@ -2044,7 +2092,7 @@ export function registerTools(
       "shipmail_update_mailbox",
       {
         title: "Update Mailbox",
-        description: "Update a mailbox display name or API-agent security hold setting.",
+        description: "Update display name or API-agent security hold.",
         inputSchema: updateMailboxInputSchema,
         outputSchema: mailboxOutputSchema,
         annotations: {
@@ -2098,8 +2146,7 @@ export function registerTools(
       "shipmail_list_mailbox_folders",
       {
         title: "List Mailbox Folders",
-        description:
-          "List system and custom folders for a mailbox, including unread counts and folder IDs for inbox rules and Assistant automations.",
+        description: "List folders with unread counts and IDs.",
         inputSchema: getByIdInputSchema,
         outputSchema: mailboxFoldersOutputSchema,
         annotations: { readOnlyHint: true, openWorldHint: false },
@@ -2116,8 +2163,7 @@ export function registerTools(
       "shipmail_list_mailbox_rules",
       {
         title: "List Mailbox Rules",
-        description:
-          "List deterministic server-side inbox rules and destination folders for a mailbox.",
+        description: "List inbox rules and folders.",
         inputSchema: getByIdInputSchema,
         outputSchema: mailboxRulesOutputSchema,
         annotations: { readOnlyHint: true, openWorldHint: false },
@@ -2134,7 +2180,7 @@ export function registerTools(
       "shipmail_get_mailbox_rule",
       {
         title: "Get Mailbox Rule",
-        description: "Fetch one deterministic inbox rule by exact rule ID for a mailbox.",
+        description: "Get one inbox rule with its position.",
         inputSchema: getMailboxRuleInputSchema,
         outputSchema: mailboxRuleOutputSchema,
         annotations: { readOnlyHint: true, openWorldHint: false },
@@ -2153,7 +2199,7 @@ export function registerTools(
       {
         title: "Create Mailbox Rule",
         description:
-          "Create one deterministic server-side inbox rule. Rules change future inbound mail handling. Custom folder targets belong to the mailbox.",
+          "Create an inbox rule for future mail. Owner, Admin, or a Member with the only grant.",
         inputSchema: createMailboxRuleInputSchema,
         outputSchema: mailboxRuleOutputSchema,
         annotations: {
@@ -2198,8 +2244,7 @@ export function registerTools(
       "shipmail_update_mailbox_rule",
       {
         title: "Update Mailbox Rule",
-        description:
-          "Update one deterministic inbox rule by exact rule ID. Custom folder targets belong to the mailbox. expected_position detects concurrent reordering.",
+        description: "Owner, Admin, or a Member with the only grant.",
         inputSchema: updateMailboxRuleInputSchema,
         outputSchema: mailboxRuleOutputSchema,
         annotations: {
@@ -2245,8 +2290,7 @@ export function registerTools(
       "shipmail_delete_mailbox_rule",
       {
         title: "Delete Mailbox Rule",
-        description:
-          "Delete one deterministic inbox rule by exact rule ID. Bulk deletion is unavailable. expected_position detects concurrent reordering.",
+        description: "Owner, Admin, or a Member with the only grant.",
         inputSchema: deleteMailboxRuleInputSchema,
         outputSchema: acknowledgmentOutputSchema,
         annotations: {
@@ -2275,7 +2319,7 @@ export function registerTools(
       "shipmail_create_mailbox_folder",
       {
         title: "Create Mailbox Folder",
-        description: "Create a custom folder or subfolder for a mailbox.",
+        description: "Create a custom folder or subfolder.",
         inputSchema: createMailboxFolderInputSchema,
         outputSchema: mailboxFolderOutputSchema,
         annotations: {
@@ -2301,8 +2345,7 @@ export function registerTools(
       "shipmail_update_mailbox_folder",
       {
         title: "Update Mailbox Folder",
-        description:
-          "Rename a custom mailbox folder. System folders cannot be renamed. Inbox rules and Assistant automations keep the stable folder ID.",
+        description: "Rename a custom folder. The ID stays.",
         inputSchema: updateMailboxFolderInputSchema,
         outputSchema: mailboxFolderOutputSchema,
         annotations: {
@@ -2330,7 +2373,7 @@ export function registerTools(
       {
         title: "Delete Mailbox Folder",
         description:
-          "Delete a custom mailbox folder. A message also filed in a folder outside this folder and its subfolders only loses them; the remaining messages move to Trash. Returns a conflict while an inbox rule or automation references it.",
+          "Also deletes its subfolders. A message filed only in this folder or its subfolders moves to Trash. Conflict while a rule or automation uses it.",
         inputSchema: deleteMailboxFolderInputSchema,
         outputSchema: acknowledgmentOutputSchema,
         annotations: {
@@ -2353,7 +2396,7 @@ export function registerTools(
       "shipmail_list_mailbox_identities",
       {
         title: "List Mailbox Identities",
-        description: "List JMAP sending identities for a mailbox.",
+        description: "List JMAP sending identities.",
         inputSchema: getByIdInputSchema,
         outputSchema: mailboxIdentitiesOutputSchema,
         annotations: { readOnlyHint: true, openWorldHint: false },
@@ -2371,7 +2414,7 @@ export function registerTools(
       {
         title: "List Mailbox Inbox Messages",
         description:
-          "List inbound/JMAP message summaries with headers, preview, folders, keywords, and cursor, date, folder, keyword, unread, search, from, to, subject, and attachment filters. Without a folder filter it lists every folder, Junk included. With one, junk_total counts matching messages held in Junk: check it before concluding that a message has not arrived. During a rebuild, search_text, from, to, or subject filters can return search_index_incomplete and omit matches.",
+          "Message summaries. Without folder, Junk is included. search_index_incomplete: text filters may miss matches.",
         inputSchema: listMailboxInboxMessagesInputSchema,
         outputSchema: inboxMessageSummariesOutputSchema,
         annotations: { readOnlyHint: true, openWorldHint: true },
@@ -2426,7 +2469,7 @@ export function registerTools(
       {
         title: "Get Mailbox Inbox Thread",
         description:
-          "Fetch full inbound thread messages for a mailbox, including body parts and attachment metadata. thread_id accepts a conversation ID or mail-server thread ID; responses include the stable conversation_id and version, the conversation version a reply draft takes as expected_version.",
+          "Full thread messages. thread_id takes a conversation ID. version is the reply draft's expected_version.",
         inputSchema: getMailboxInboxThreadInputSchema,
         outputSchema: inboxThreadOutputSchema,
         annotations: { readOnlyHint: true, openWorldHint: true },
@@ -2461,7 +2504,7 @@ export function registerTools(
       {
         title: "Release Held Inbox Message",
         description:
-          "Release the exact inbox message snapshot inspected by a security reviewer. Fetch the message first and pass its security.content_sha256. A changed snapshot returns a conflict.",
+          "Pass the security.content_sha256 the reviewer inspected. A changed message returns a conflict.",
         inputSchema: releaseMailboxInboxMessageSecurityInputSchema,
         outputSchema: inboxMessageSecurityReviewOutputSchema,
         annotations: {
@@ -2491,8 +2534,7 @@ export function registerTools(
       "shipmail_read_mailbox_inbox_attachment",
       {
         title: "Read Mailbox Inbox Attachment",
-        description:
-          "Fetch one attachment from an exact JMAP inbox message. Decodable text attachments are returned in attachment.text; other attachments are embedded resources. The input uses the attachment part ID.",
+        description: "Text in attachment.text, else an embedded resource. Max 3 MB.",
         inputSchema: readMailboxInboxAttachmentInputSchema,
         outputSchema: inboxAttachmentContentOutputSchema,
         annotations: { readOnlyHint: true, openWorldHint: true },
@@ -2582,8 +2624,7 @@ export function registerTools(
       "shipmail_read_mailbox_inbox_message_raw",
       {
         title: "Read Raw Inbox Message",
-        description:
-          "Fetch the stored MIME source of one inbox or sent message: every header, then the encoded body. Use it to inspect headers or a bounce in full. Messages over 3 MB are refused here.",
+        description: "Raw MIME source. Max 3 MB.",
         inputSchema: readMailboxInboxMessageRawInputSchema,
         outputSchema: inboxMessageRawOutputSchema,
         annotations: { readOnlyHint: true, openWorldHint: true },
@@ -2626,7 +2667,7 @@ export function registerTools(
       {
         title: "List Inbox Attention Queue",
         description:
-          "List deterministic inbox thread attention states with keyset cursors. Defaults to needs_reply and oldest first. unread=true keeps threads with unread Inbox mail. The attention queue uses database results during a search index rebuild.",
+          "Thread attention states, oldest first, needs_reply by default. Reads the database, so it stays complete during a search index rebuild.",
         inputSchema: listMailboxInboxThreadsInputSchema,
         outputSchema: inboxThreadsOutputSchema,
         annotations: { readOnlyHint: true, openWorldHint: false },
@@ -2644,7 +2685,7 @@ export function registerTools(
       {
         title: "Update Inbox Thread Attention",
         description:
-          "Complete, reopen, or schedule follow-up for one inbox thread using its current version, or assign it to a teammate. `assigned_member_id` takes a member ID, or null to unassign; send it alone, without a version. `thread_id` accepts a conversation ID (thd_...) or a thread ID.",
+          "Complete, reopen, snooze, or assign (assigned_member_id alone, null unassigns). Others need the current version.",
         inputSchema: updateInboxThreadAttentionInputSchema,
         outputSchema: inboxThreadAttentionOutputSchema,
         annotations: {
@@ -2684,7 +2725,7 @@ export function registerTools(
       "shipmail_create_draft",
       {
         title: "Save New Email Draft",
-        description: `Save a new email, rather than a reply, in the mailbox's Drafts folder. It sends nothing, and this MCP has no send operation for it. ${REPLY_DRAFT_HTML_RULES}`,
+        description: `Save a new email, not a reply, in Drafts. Saving sends nothing; MCP cannot send it. ${REPLY_DRAFT_HTML_RULES}`,
         inputSchema: createInboxDraftInputSchema,
         outputSchema: inboxDraftOutputSchema,
         annotations: {
@@ -2709,8 +2750,7 @@ export function registerTools(
       "shipmail_get_draft",
       {
         title: "Get New Email Draft",
-        description:
-          "Read a saved new-message draft with its recipients, subject, html, text and files. Each file's id keeps that file in an update. Not found once a person sent or deleted the draft in their own client.",
+        description: "Read a new-message draft. File ids keep files in an update.",
         inputSchema: getInboxDraftInputSchema,
         outputSchema: inboxDraftOutputSchema,
         annotations: { readOnlyHint: true, openWorldHint: false },
@@ -2727,8 +2767,7 @@ export function registerTools(
       "shipmail_delete_draft",
       {
         title: "Delete New Email Draft",
-        description:
-          "Delete a saved new-message draft from the Drafts folder. Returns a conflict while a send holds it, it waits in a scheduled send, or a person took it over in the inbox composer.",
+        description: "Conflict while sending, scheduled, or open in the composer.",
         inputSchema: deleteInboxDraftInputSchema,
         outputSchema: acknowledgmentOutputSchema,
         annotations: {
@@ -2751,7 +2790,7 @@ export function registerTools(
       "shipmail_update_draft",
       {
         title: "Correct New Email Draft",
-        description: `Correct a saved new-message draft. Name only the fields that change: text or html replaces the whole body, and files stay unless attachments is given (read the draft first for current file ids). The draft id and review_url stay the same, and message_id changes. It sends nothing. ${REPLY_DRAFT_HTML_RULES}`,
+        description: `text or html replaces the body; attachments replaces files. ${REPLY_DRAFT_HTML_RULES}`,
         inputSchema: updateInboxDraftInputSchema,
         outputSchema: inboxDraftOutputSchema,
         annotations: {
@@ -2781,7 +2820,7 @@ export function registerTools(
       "shipmail_create_inbox_reply_draft",
       {
         title: "Create Safe Inbox Reply Draft",
-        description: `Reply in an existing conversation: this, not saving a new draft, keeps the reply in the thread. Create a server-recipient-derived reply draft against a thread version. This does not send email. Set quote_history: true to include the earlier message below your text when it is sent. When nobody has replied yet it makes a follow-up to the conversation's last sent message, to that message's To and Cc (reply_all keeps the Cc); a follow-up to a message that bounced or failed is refused. expected_version is the version field of the inbox thread read or the inbox thread queue. ${REPLY_DRAFT_HTML_RULES}`,
+        description: `expected_version is the version field of the inbox thread read. Recipients are derived. Sends nothing. Without replies, follows up the last sent message; refused if it bounced. ${REPLY_DRAFT_HTML_RULES}`,
         inputSchema: createInboxReplyDraftInputSchema,
         outputSchema: inboxReplyDraftWriteOutputSchema,
         annotations: {
@@ -2811,8 +2850,7 @@ export function registerTools(
       "shipmail_list_inbox_reply_drafts",
       {
         title: "List Inbox Reply Drafts",
-        description:
-          "List a conversation's reply drafts in every status (draft, sending, sent, invalidated, failed), newest first, at most 100. html, text and subject are null once the stored draft no longer exists.",
+        description: "All reply drafts of a conversation, newest first, max 100.",
         inputSchema: listInboxReplyDraftsInputSchema,
         outputSchema: inboxReplyDraftListOutputSchema,
         annotations: { readOnlyHint: true, openWorldHint: false },
@@ -2829,8 +2867,7 @@ export function registerTools(
       "shipmail_get_inbox_reply_draft",
       {
         title: "Get Inbox Reply Draft",
-        description:
-          "Read one reply draft with its status, recipients, subject and stored html and text. Use it to check a draft before sending it.",
+        description: "Read a reply draft.",
         inputSchema: getInboxReplyDraftInputSchema,
         outputSchema: inboxReplyDraftOutputSchema,
         annotations: { readOnlyHint: true, openWorldHint: false },
@@ -2847,7 +2884,7 @@ export function registerTools(
       "shipmail_update_inbox_reply_draft",
       {
         title: "Update Inbox Reply Draft",
-        description: `Replace the body, the files or the quote_history choice of a reply draft in status draft. This does not send email. Send html, text, attachments or quote_history; without html and text the body stays. The new body replaces the old one: html alone derives the text part, text alone makes a plain-text draft. Recipients, subject and reply headers stay derived from the source message, and the draft ID stays the same. Returns a conflict when the draft is not in status draft, when the thread changed since its expected_version (the draft becomes invalidated: read the thread again and create a new draft), when the draft changed concurrently, or when it belongs to the Shipmail Assistant. ${REPLY_DRAFT_HTML_RULES}`,
+        description: `Edit a reply draft in status draft. Body stays without html and text. Conflict if not draft, Assistant-owned, or the thread moved: then read it and create a new draft. ${REPLY_DRAFT_HTML_RULES}`,
         inputSchema: updateInboxReplyDraftInputSchema,
         outputSchema: inboxReplyDraftWriteOutputSchema,
         annotations: {
@@ -2878,8 +2915,7 @@ export function registerTools(
       "shipmail_delete_inbox_reply_draft",
       {
         title: "Delete Inbox Reply Draft",
-        description:
-          "Delete a reply draft in status draft, invalidated or failed, and remove it from the Drafts folder. Drafts that are sending or sent, and drafts that belong to the Shipmail Assistant, return a conflict.",
+        description: "Conflict for sending, sent or Assistant drafts.",
         inputSchema: deleteInboxReplyDraftInputSchema,
         outputSchema: acknowledgmentOutputSchema,
         annotations: {
@@ -2907,8 +2943,7 @@ export function registerTools(
       "shipmail_send_inbox_reply_draft",
       {
         title: "Send Approved Inbox Reply Draft",
-        description:
-          "Send one previously created safe reply draft. Pass expected_content_sha256 from the exact draft the user approved. Stale, edited, or concurrently updated drafts return a conflict. Set archive to true to archive the conversation after sending. This requires messages:write. The archive field can be pending, done, failed, cancelled, or not_requested.",
+        description: "Pass expected_content_sha256 of the draft the user approved.",
         inputSchema: sendInboxReplyDraftInputSchema,
         outputSchema: inboxReplyDraftSendOutputSchema,
         annotations: {
@@ -2939,8 +2974,7 @@ export function registerTools(
       "shipmail_reply_to_inbox_message",
       {
         title: "Reply To Inbox Message",
-        description:
-          "Reply to a JMAP inbox message within its mailbox. Set archive to true to archive the conversation after sending. This requires messages:write. The archive field can be pending, done, failed, cancelled, or not_requested.",
+        description: "Reply to an inbox message.",
         inputSchema: replyToInboxMessageInputSchema,
         outputSchema: messageOutputSchema,
         annotations: {
@@ -2970,8 +3004,7 @@ export function registerTools(
       "shipmail_reply_to_inbox_thread",
       {
         title: "Reply To Inbox Thread",
-        description:
-          "Reply to a JMAP inbox thread within its mailbox. Set archive to true to archive the conversation after sending. This requires messages:write. The archive field can be pending, done, failed, cancelled, or not_requested.",
+        description: "Reply to an inbox thread.",
         inputSchema: replyToInboxThreadInputSchema,
         outputSchema: messageOutputSchema,
         annotations: {
@@ -3001,7 +3034,7 @@ export function registerTools(
       "shipmail_update_inbox_message",
       {
         title: "Update Inbox Message",
-        description: "Set read and/or starred state on one inbox message.",
+        description: "Set read or starred.",
         inputSchema: updateInboxMessageInputSchema,
         outputSchema: inboxMessageActionOutputSchema,
         annotations: {
@@ -3033,7 +3066,7 @@ export function registerTools(
       "shipmail_move_inbox_message",
       {
         title: "Move Inbox Message",
-        description: "Move one inbox message to a system folder role or custom folder ID.",
+        description: "Move to a system role or custom folder.",
         inputSchema: moveInboxMessageInputSchema,
         outputSchema: inboxMessageActionOutputSchema,
         annotations: {
@@ -3070,8 +3103,7 @@ export function registerTools(
       "shipmail_delete_inbox_message",
       {
         title: "Delete Inbox Message",
-        description:
-          "Permanently delete one inbox message in Trash or Junk. Messages outside those folders cannot be deleted.",
+        description: "Only in Trash or Junk.",
         inputSchema: deleteInboxMessageInputSchema,
         outputSchema: acknowledgmentOutputSchema,
         annotations: {
@@ -3098,7 +3130,7 @@ export function registerTools(
       "shipmail_list_mailbox_aliases",
       {
         title: "List Mailbox Aliases",
-        description: "List the extra addresses that deliver to a mailbox.",
+        description: "List aliases.",
         inputSchema: getByIdInputSchema,
         outputSchema: mailboxAliasListOutputSchema,
         annotations: { readOnlyHint: true, openWorldHint: false },
@@ -3115,8 +3147,7 @@ export function registerTools(
       "shipmail_create_mailbox_alias",
       {
         title: "Add Mailbox Alias",
-        description:
-          "Add an address that delivers to a mailbox, such as sales@ on the mailbox's domain or on another domain of the organization. Counts toward the plan's alias limit.",
+        description: "Counts toward the plan's alias limit.",
         inputSchema: createMailboxAliasInputSchema,
         outputSchema: mailboxAliasOutputSchema,
         annotations: {
@@ -3145,7 +3176,7 @@ export function registerTools(
       "shipmail_delete_mailbox_alias",
       {
         title: "Remove Mailbox Alias",
-        description: "Remove an alias from a mailbox. Mail to that address stops arriving.",
+        description: "Remove an alias.",
         inputSchema: deleteMailboxAliasInputSchema,
         outputSchema: acknowledgmentOutputSchema,
         annotations: {
@@ -3168,7 +3199,7 @@ export function registerTools(
       "shipmail_list_mailbox_forwarding",
       {
         title: "List Mailbox Forwarding",
-        description: "List pending and active forwarding destinations for a mailbox.",
+        description: "List forwarding destinations.",
         inputSchema: getByIdInputSchema,
         outputSchema: mailboxForwardingListOutputSchema,
         annotations: { readOnlyHint: true, openWorldHint: false },
@@ -3188,7 +3219,7 @@ export function registerTools(
       {
         title: "Add Mailbox Forwarding",
         description:
-          "Send a confirmation email to a forwarding destination. Optionally filter by exact From address, delivery recipient, or both, or set rules_only so only inbox rules with a forward action send mail to it. Delivery begins after confirmation, keeps a local copy, and excludes spam. Bounces and automatic replies are not forwarded unless skip_automated is false.",
+          "Starts once the emailed confirmation is accepted. Keeps a copy and skips spam.",
         inputSchema: createMailboxForwardingInputSchema,
         outputSchema: mailboxForwardingOutputSchema,
         annotations: {
@@ -3220,8 +3251,7 @@ export function registerTools(
       "shipmail_delete_mailbox_forwarding",
       {
         title: "Remove Mailbox Forwarding",
-        description:
-          "Remove a pending or active mailbox forwarding destination. Refused while an inbox rule forwards to it: remove the forward action from that rule first.",
+        description: "Refused while a rule forwards to it.",
         inputSchema: deleteMailboxForwardingInputSchema,
         outputSchema: acknowledgmentOutputSchema,
         annotations: {
@@ -3244,7 +3274,7 @@ export function registerTools(
       "shipmail_reset_mailbox_password",
       {
         title: "Reset Mailbox Password",
-        description: "Reset a mailbox login password with the supplied replacement password.",
+        description: "Set the supplied password.",
         inputSchema: resetPasswordInputSchema,
         outputSchema: mailboxOutputSchema,
         annotations: {
@@ -3270,7 +3300,7 @@ export function registerTools(
       "shipmail_set_auto_reply",
       {
         title: "Set Auto Reply",
-        description: "Configure automatic replies to incoming mail for a mailbox.",
+        description: "Set auto-reply.",
         inputSchema: autoReplyInputSchema,
         outputSchema: mailboxOutputSchema,
         annotations: {
@@ -3302,8 +3332,7 @@ export function registerTools(
       "shipmail_get_mailbox_delivery_routing",
       {
         title: "Get Mailbox Delivery Routing",
-        description:
-          "Read how new messages sent to a mailbox's primary address are kept, delivered to one mailbox, or distributed among mailboxes. Aliases bypass this routing.",
+        description: "How new mail to the primary address is routed. Aliases bypass it.",
         inputSchema: getByIdInputSchema,
         outputSchema: mailboxDeliveryRoutingOutputSchema,
         annotations: { readOnlyHint: true, openWorldHint: false },
@@ -3324,8 +3353,7 @@ export function registerTools(
       "shipmail_update_mailbox_delivery_routing",
       {
         title: "Update Mailbox Delivery Routing",
-        description:
-          "Choose where new primary-address conversations are delivered. Fixed and round-robin modes require an explicit fallback mailbox; out-of-office mailboxes are skipped for new selections.",
+        description: "Fixed and round-robin need a fallback mailbox.",
         inputSchema: updateMailboxDeliveryRoutingInputSchema,
         outputSchema: mailboxDeliveryRoutingOutputSchema,
         annotations: {
@@ -3371,8 +3399,7 @@ export function registerTools(
       "shipmail_inject_sandbox_inbound",
       {
         title: "Inject Sandbox Inbound Message",
-        description:
-          "Create a fake inbound message in isolated sandbox storage. Requires a test API key and never sends mail to the supplied addresses.",
+        description: "Fake inbound mail. Test key only; sends nothing.",
         inputSchema: injectSandboxInboundInputSchema,
         outputSchema: messageOutputSchema,
         annotations: {
@@ -3397,8 +3424,7 @@ export function registerTools(
       "shipmail_create_reply_scan",
       {
         title: "Create Historical Reply Scan",
-        description:
-          "Atomically capture a completed, snapshot-consistent set of reply-needed threads in a date window. Results are retained for 30 days.",
+        description: "Snapshot threads needing a reply in a window. Kept 30 days.",
         inputSchema: createReplyScanInputSchema,
         outputSchema: replyScanOutputSchema,
         annotations: {
@@ -3423,7 +3449,7 @@ export function registerTools(
       "shipmail_get_reply_scan",
       {
         title: "Get Historical Reply Scan",
-        description: "Retrieve completed historical reply scan metadata and its candidate count.",
+        description: "Get a reply scan.",
         inputSchema: getReplyScanInputSchema,
         outputSchema: replyScanOutputSchema,
         annotations: { readOnlyHint: true, openWorldHint: false },
@@ -3440,7 +3466,7 @@ export function registerTools(
       "shipmail_list_reply_scan_results",
       {
         title: "List Historical Reply Scan Results",
-        description: "Page through a completed historical reply scan using an opaque cursor.",
+        description: "Page a reply scan's candidates.",
         inputSchema: listReplyScanResultsInputSchema,
         outputSchema: replyScanResultsOutputSchema,
         annotations: { readOnlyHint: true, openWorldHint: false },
@@ -3457,8 +3483,7 @@ export function registerTools(
       "shipmail_list_messages",
       {
         title: "List Messages",
-        description:
-          "List recent messages by mailbox, organization-scoped client reference, or the batch_id of a batch send.",
+        description: "By mailbox_id, client_reference or batch_id.",
         inputSchema: listMessagesInputSchema,
         outputSchema: messagesOutputSchema,
         annotations: { readOnlyHint: true, openWorldHint: true },
@@ -3482,8 +3507,7 @@ export function registerTools(
       "shipmail_list_message_analytics",
       {
         title: "List Message Analytics",
-        description:
-          "List an organization-wide, analytics-safe message projection in stable updated_at order. The response excludes subjects, BCC addresses, headers, free-form metadata, attachment filenames, and message bodies. contact_addresses and caller-defined client_reference values may contain personal data.",
+        description: "Analytics-safe message list, updated_at order. No bodies or subjects.",
         inputSchema: listMessageAnalyticsInputSchema,
         outputSchema: messageAnalyticsOutputSchema,
         annotations: { readOnlyHint: true, openWorldHint: false },
@@ -3517,8 +3541,7 @@ export function registerTools(
       "shipmail_compose_message_with_file",
       {
         title: "Compose Message With File",
-        description:
-          "Open a review card for a conversation or library file when the host supports MCP Apps file handoff and widget tool calls. The component sends or schedules only after the user presses its action.",
+        description: "Open a review card. Sends only after the user presses its button.",
         inputSchema: composeMessageWithFileInputSchema,
         outputSchema: attachmentComposerOutputSchema,
         annotations: {
@@ -3550,7 +3573,7 @@ export function registerTools(
       {
         title: "Prepare Staged Attachment Upload",
         description:
-          "Create a five-minute, one-time raw upload URL bound to the mailbox, filename, content type, byte size, and SHA-256 digest. Compute the exact size and digest of the file, POST its unmodified bytes to upload_url with the declared Content-Type, and pass the returned sat_ ID in staged_attachment_ids when you send or save a draft. Use it only for a local file the user named for this message. Never put base64 bytes in tool arguments, invent a file URL or show the upload URL.",
+          "One-time upload URL, valid five minutes. POST the exact bytes with that Content-Type, then pass the sat_ ID. Only for a local file the user named; never show the URL.",
         inputSchema: prepareStagedAttachmentUploadInputSchema,
         outputSchema: stagedAttachmentUploadPreparationOutputSchema,
         annotations: {
@@ -3598,8 +3621,7 @@ export function registerTools(
       "shipmail_send_message",
       {
         title: "Send Message",
-        description:
-          "Send an email from a mailbox ID, with optional durable client correlation, scalar metadata, and validated safe headers. Give subject with html or text, or give template ({ id, version?, variables? }) to send a stored template; with template, omit subject, html and text. If the API key holds email to outside addresses for review and a recipient is outside the organization's domains, nothing is sent: the email is saved as a draft and the result carries held_message (object held_message) and a notice instead of message. Tell the user it was not sent; a person reviews and sends the draft from Shipmail. client_reference, metadata and track_reply are kept with the draft and applied when the person sends it; scheduled_at and headers are refused for a held send.",
+        description: `Give subject with html or text, or template. ${HELD_SEND_RULES}`,
         inputSchema: sendMessageInputSchema,
         outputSchema: sendResultOutputSchema,
         annotations: {
@@ -3633,7 +3655,7 @@ export function registerTools(
       {
         title: "Send Message Batch",
         description:
-          "Send 1 to 50 emails in one call, each with the same fields as a single send. Each item gets its own result, in order: a sent or scheduled message, a held_message (nothing sent: saved as a draft for a person to review and send, with its client_reference, metadata and track_reply kept), or an error object with the item's index, status and error. A refused item does not stop the others. Every message records the returned batch_id; list threads by batch_id later to see who replied. Read the notice and tell the user which items were not sent.",
+          "1 to 50 sends with per-item results in order. Held or failed items are not sent: tell the user which.",
         inputSchema: sendMessageBatchInputSchema,
         outputSchema: messageBatchOutputSchema,
         annotations: {
@@ -3661,7 +3683,7 @@ export function registerTools(
       {
         title: "List Scheduled Messages",
         description:
-          "List future scheduled messages within your mailbox access. Set include_held to include undo-send holds that have not begun dispatch.",
+          "include_held adds undo holds; include_cancelled adds follow-ups cancelled on reply.",
         inputSchema: listScheduledMessagesInputSchema,
         outputSchema: scheduledMessagesOutputSchema,
         annotations: { readOnlyHint: true, openWorldHint: true },
@@ -3678,8 +3700,7 @@ export function registerTools(
       "shipmail_get_scheduled_message",
       {
         title: "Get Scheduled Message",
-        description:
-          "Inspect one future scheduled message or undo-send hold in a mailbox you can access, including its recipients, body, and attachment metadata.",
+        description: "Get a scheduled message or undo hold.",
         inputSchema: getScheduledMessageInputSchema,
         outputSchema: scheduledMessageOutputSchema,
         annotations: { readOnlyHint: true, openWorldHint: true },
@@ -3696,8 +3717,7 @@ export function registerTools(
       "shipmail_update_scheduled_message",
       {
         title: "Update Scheduled Message",
-        description:
-          "Replace the recipients, content, staged attachments, and delivery time of a future scheduled message in a mailbox you can access before dispatch begins.",
+        description: "Before dispatch. cancel_if_replied alone, or recipients, subject and time.",
         inputSchema: updateScheduledMessageInputSchema,
         outputSchema: scheduledMessageOutputSchema,
         annotations: {
@@ -3713,7 +3733,14 @@ export function registerTools(
           return {
             scheduled_message: await client.scheduledMessages.update(
               id,
-              params,
+              params.to && params.subject && params.scheduled_at
+                ? {
+                    ...params,
+                    to: params.to,
+                    subject: params.subject,
+                    scheduled_at: params.scheduled_at,
+                  }
+                : { cancel_if_replied: params.cancel_if_replied === true },
               mutationOptions(args),
             ),
           };
@@ -3726,8 +3753,7 @@ export function registerTools(
       "shipmail_cancel_scheduled_message",
       {
         title: "Cancel Scheduled Message",
-        description:
-          "Cancel one future scheduled message or undo-send hold in a mailbox you can access before dispatch begins. Delivery cannot be cancelled after dispatch starts.",
+        description: "Cancel before dispatch.",
         inputSchema: idempotentByIdInputSchema,
         outputSchema: acknowledgmentOutputSchema,
         annotations: {
@@ -3750,8 +3776,7 @@ export function registerTools(
       "shipmail_reply_to_message",
       {
         title: "Reply To Message",
-        description:
-          "Reply to a stored Shipmail message whose ID starts with msg_. If the API key holds email to outside addresses for review and a recipient is outside the organization's domains, nothing is sent: the email is saved as a draft and the result carries held_message (object held_message) and a notice instead of message. Tell the user it was not sent; a person reviews and sends the draft from Shipmail. The draft keeps client_reference, metadata, track_reply and archive until the person sends it. Held sends refuse scheduled_at and headers. Set archive to true to archive the conversation after sending. This requires messages:write. The archive field can be pending, done, failed, cancelled, or not_requested.",
+        description: `Reply to a msg_ message. ${HELD_SEND_RULES}`,
         inputSchema: replyToMessageInputSchema,
         outputSchema: sendResultOutputSchema,
         annotations: {
@@ -3774,8 +3799,7 @@ export function registerTools(
       "shipmail_respond_to_invitation",
       {
         title: "Respond To Invitation",
-        description:
-          "Accept, tentatively accept or decline the calendar invitation a received message carries, by its msg_ ID. Stores the answer on the mailbox calendar and replies to the organizer only when the organizer sent the message. The message.received webhook's invitation field says which messages carry one.",
+        description: "Answer an invitation. Replies only when the organizer sent it.",
         inputSchema: respondToInvitationInputSchema,
         outputSchema: calendarInvitationResponseOutputSchema,
         annotations: {
@@ -3804,7 +3828,7 @@ export function registerTools(
       {
         title: "List Threads",
         description:
-          "List thread summaries in a mailbox, or across the key's mailboxes with batch_id. Each row includes a thread ID, stable conversation_id, attention_state and attention_since. To find who has not replied to a batch since a date, pass batch_id, attention_state [waiting_on_them] and before.",
+          "Thread summaries of a mailbox, or of the key's mailboxes with batch_id. Who has not replied to a batch: batch_id with attention_state [waiting_on_them]; it finds tracked conversations only.",
         inputSchema: listThreadsInputSchema,
         outputSchema: threadsOutputSchema,
         annotations: { readOnlyHint: true, openWorldHint: true },
@@ -3828,8 +3852,7 @@ export function registerTools(
       "shipmail_get_thread",
       {
         title: "Get Thread",
-        description:
-          "Fetch messages in a thread by conversation ID or mail-server thread ID. Each message includes its stable conversation_id.",
+        description: "Fetch a thread's messages by conversation_id or mail-server thread ID.",
         inputSchema: getThreadInputSchema,
         outputSchema: threadMessagesOutputSchema,
         annotations: { readOnlyHint: true, openWorldHint: true },
@@ -3851,8 +3874,7 @@ export function registerTools(
       "shipmail_reply_to_thread",
       {
         title: "Reply To Thread",
-        description:
-          "Reply to a stored Shipmail thread within its required mailbox scope. Accepts a conversation ID or mail-server thread ID. If the API key holds email to outside addresses for review and a recipient is outside the organization's domains, nothing is sent: the email is saved as a draft and the result carries held_message (object held_message) and a notice instead of message. Tell the user it was not sent; a person reviews and sends the draft from Shipmail. The draft keeps client_reference, metadata, track_reply and archive until the person sends it. Held sends refuse scheduled_at and headers. Set archive to true to archive the conversation after sending. This requires messages:write. The archive field can be pending, done, failed, cancelled, or not_requested.",
+        description: `Reply by conversation_id or mail-server thread ID. ${HELD_SEND_RULES}`,
         inputSchema: replyToThreadInputSchema,
         outputSchema: sendResultOutputSchema,
         annotations: {
@@ -3876,7 +3898,7 @@ export function registerTools(
       {
         title: "List Members",
         description:
-          "List organization members and their mailbox access. Selected mailbox IDs are limited to mailboxes visible to this API credential and may be partial.",
+          "List members and their mailbox access. Mailbox lists omit mailboxes this key cannot see.",
         inputSchema: listMembersInputSchema,
         outputSchema: membersOutputSchema,
         annotations: { readOnlyHint: true, openWorldHint: false },
@@ -3894,7 +3916,7 @@ export function registerTools(
       {
         title: "Get Member",
         description:
-          "Fetch an organization member and their mailbox access by ID. Selected mailbox IDs are limited to mailboxes visible to this API credential and may be partial.",
+          "Fetch a member and their mailbox access. Mailbox lists omit mailboxes this key cannot see.",
         inputSchema: getByIdInputSchema,
         outputSchema: memberOutputSchema,
         annotations: { readOnlyHint: true, openWorldHint: false },
@@ -3915,7 +3937,7 @@ export function registerTools(
       {
         title: "List Member Invitations",
         description:
-          "List pending invitations and work-address claims, including expired claims until they are canceled or replaced, newest first. Selected mailbox IDs are limited to mailboxes visible to this API credential and may be partial.",
+          "List pending invitations and work-address claims, newest first, expired claims included. Mailbox lists omit mailboxes this key cannot see.",
         outputSchema: invitationsOutputSchema,
         annotations: { readOnlyHint: true, openWorldHint: false },
       },
@@ -3931,7 +3953,7 @@ export function registerTools(
       "shipmail_invite_member",
       {
         title: "Invite Member",
-        description: `Invite a person to the organization as an admin or member. The invitee receives an email and creates their own account; no credential is returned. The address may be their work address on one of the organization's domains or their personal email; with a work address they accept using a personal email or a Google account, never the work address. A work address without a mailbox on a domain whose mail Shipmail receives returns code=invite_no_mailbox. A work-address acceptance creates a claim. Review the claimant’s sign-in address before approving the claim. Share only the mailboxes they need with mailbox_ids; "all" is allowed only when the person behind this credential reads every mailbox and the credential is not restricted. Set manage_only for an Admin who sets up the organization without reading mail and without a seat. ${membersWriteNote}`,
+        description: `Invite an admin or member by email; they create their own account. A work address is accepted through a personal or Google account, which creates a claim to review before approving. A work address without a mailbox returns code=invite_no_mailbox. "all" mailboxes needs an unrestricted credential that reads every mailbox. manage_only: an Admin with no mail access and no seat. ${membersWriteNote}`,
         inputSchema: inviteMemberInputSchema,
         outputSchema: invitationOutputSchema,
         annotations: {
@@ -3963,7 +3985,7 @@ export function registerTools(
       "shipmail_cancel_member_invitation",
       {
         title: "Cancel Member Invitation",
-        description: `Cancel an unclaimed invitation or remove an expired claim from the list. ${membersWriteNote}`,
+        description: `Cancel an unclaimed invitation or remove an expired claim. ${membersWriteNote}`,
         inputSchema: getByIdInputSchema,
         outputSchema: acknowledgmentOutputSchema,
         annotations: {
@@ -4018,7 +4040,7 @@ export function registerTools(
       "shipmail_grant_member_mailbox_access",
       {
         title: "Share Mailbox With Member",
-        description: `Share one mailbox with a member who has selected mailbox access. You can only share mailboxes the person behind this credential reads. Sharing an already shared mailbox changes nothing. ${membersWriteNote}`,
+        description: `Share one mailbox you read with a member who has selected mailbox access. Idempotent. ${membersWriteNote}`,
         inputSchema: memberMailboxAccessInputSchema,
         outputSchema: memberOutputSchema,
         annotations: {
@@ -4040,7 +4062,7 @@ export function registerTools(
       "shipmail_revoke_member_mailbox_access",
       {
         title: "Unshare Mailbox From Member",
-        description: `Stop sharing one mailbox with a member. Their credentials that reached only through that mailbox are revoked. Removing a mailbox that is not shared changes nothing. ${membersWriteNote}`,
+        description: `Stop sharing one mailbox with a member, revoking their credentials that reached only it. Idempotent. ${membersWriteNote}`,
         inputSchema: memberMailboxAccessInputSchema,
         outputSchema: memberOutputSchema,
         annotations: {
@@ -4062,7 +4084,7 @@ export function registerTools(
       "shipmail_list_webhooks",
       {
         title: "List Webhooks",
-        description: "List webhook endpoints configured for the organization.",
+        description: "List webhook endpoints.",
         inputSchema: listWebhooksInputSchema,
         outputSchema: webhooksOutputSchema,
         annotations: { readOnlyHint: true, openWorldHint: false },
@@ -4079,7 +4101,7 @@ export function registerTools(
       "shipmail_get_webhook",
       {
         title: "Get Webhook",
-        description: "Fetch webhook endpoint configuration by ID.",
+        description: "Fetch a webhook endpoint.",
         inputSchema: getByIdInputSchema,
         outputSchema: webhookOutputSchema,
         annotations: { readOnlyHint: true, openWorldHint: false },
@@ -4097,7 +4119,7 @@ export function registerTools(
       {
         title: "Create Webhook",
         description:
-          "Create a webhook endpoint. Its signing secret appears once in the tool result and conversation log. Optional authorization is sent as the Authorization header of every delivery, and optional standard_webhooks_secret signs every delivery the way Standard Webhooks receivers such as Grok automations check. Both are write-only and never echoed back, but the values you pass appear in the conversation log.",
+          "The signing secret is shown once. authorization and standard_webhooks_secret are write-only but appear in the conversation log.",
         inputSchema: createWebhookInputSchema,
         outputSchema: webhookWithSecretOutputSchema,
         annotations: {
@@ -4119,8 +4141,7 @@ export function registerTools(
       "shipmail_update_webhook",
       {
         title: "Update Webhook",
-        description:
-          "Update webhook URL, subscribed events, description, active state, mailbox and domain filter, the Authorization header sent with deliveries, the Standard Webhooks signing secret, whether message.received carries reply_text, whether it skips unauthenticated senders, or the senders it is limited to. A URL change redirects future deliveries. authorization and standard_webhooks_secret are write-only and never echoed back; null removes them.",
+        description: "Update a webhook endpoint.",
         inputSchema: updateWebhookInputSchema,
         outputSchema: webhookOutputSchema,
         annotations: {
@@ -4174,7 +4195,7 @@ export function registerTools(
       "shipmail_delete_webhook",
       {
         title: "Delete Webhook",
-        description: "Delete a webhook endpoint. This is destructive.",
+        description: "Delete a webhook endpoint.",
         inputSchema: getByIdInputSchema,
         outputSchema: acknowledgmentOutputSchema,
         annotations: {
@@ -4198,7 +4219,7 @@ export function registerTools(
       {
         title: "Rotate Webhook Secret",
         description:
-          "Rotate a webhook signing secret. Integrations using the old secret stop verifying after previous_secret_expires_at. The replacement appears once in the conversation log.",
+          "Rotate a webhook signing secret, shown once. The old one verifies until previous_secret_expires_at.",
         inputSchema: idempotentByIdInputSchema,
         outputSchema: webhookSecretOutputSchema,
         annotations: {
@@ -4242,7 +4263,7 @@ export function registerTools(
       "shipmail_list_webhook_deliveries",
       {
         title: "List Webhook Deliveries",
-        description: "List delivery attempts for a webhook endpoint.",
+        description: "List a webhook endpoint's delivery attempts.",
         inputSchema: listWebhookDeliveriesInputSchema,
         outputSchema: webhookDeliveriesOutputSchema,
         annotations: { readOnlyHint: true, openWorldHint: false },
@@ -4268,7 +4289,7 @@ export function registerTools(
       "shipmail_get_webhook_delivery",
       {
         title: "Get Webhook Delivery",
-        description: "Fetch one webhook delivery, including its payload and replay source.",
+        description: "Fetch one webhook delivery with its payload.",
         inputSchema: getWebhookDeliveryInputSchema,
         outputSchema: webhookDeliveryDetailOutputSchema,
         annotations: { readOnlyHint: true, openWorldHint: false },
@@ -4285,7 +4306,7 @@ export function registerTools(
       "shipmail_replay_webhook_delivery",
       {
         title: "Replay Webhook Delivery",
-        description: "Queue one failed webhook delivery again.",
+        description: "Queue a failed webhook delivery again.",
         inputSchema: replayWebhookDeliveryInputSchema,
         outputSchema: webhookDeliveryDetailOutputSchema,
         annotations: {
@@ -4315,8 +4336,7 @@ export function registerTools(
       "shipmail_list_event_queues",
       {
         title: "List Event Queues",
-        description:
-          "List event queues configured for the organization. An event queue stores the same events a webhook would deliver, for an agent to read with its API key instead of receiving them at a public URL.",
+        description: "List event queues.",
         inputSchema: listEventQueuesInputSchema,
         outputSchema: eventQueuesOutputSchema,
         annotations: { readOnlyHint: true, openWorldHint: true },
@@ -4333,7 +4353,7 @@ export function registerTools(
       "shipmail_get_event_queue",
       {
         title: "Get Event Queue",
-        description: "Fetch an event queue's configuration by its evq_ ID.",
+        description: "Fetch an event queue.",
         inputSchema: getByIdInputSchema,
         outputSchema: eventQueueOutputSchema,
         annotations: { readOnlyHint: true, openWorldHint: true },
@@ -4351,7 +4371,7 @@ export function registerTools(
       {
         title: "Create Event Queue",
         description:
-          "Create an event queue: it stores the chosen events (message.received, message.bounced, booking events, reply.overdue and the rest of the webhook events) for you to read with your API key, so no public URL is needed. It only gets events that happen after it is created. Up to 10 per organization. There is no update: delete and recreate to change a filter.",
+          "Stores the chosen webhook events from now on for reading with the API key. Up to 10 per organization; cannot be edited.",
         inputSchema: createEventQueueInputSchema,
         outputSchema: eventQueueOutputSchema,
         annotations: {
@@ -4376,7 +4396,7 @@ export function registerTools(
       "shipmail_delete_event_queue",
       {
         title: "Delete Event Queue",
-        description: "Delete an event queue and every event it still holds. This is destructive.",
+        description: "Delete an event queue and the events it holds.",
         inputSchema: getByIdInputSchema,
         outputSchema: acknowledgmentOutputSchema,
         annotations: {
@@ -4400,7 +4420,7 @@ export function registerTools(
       {
         title: "List Event Queue Events",
         description:
-          "Read the oldest unacknowledged events of an event queue, oldest first. Each event is the same envelope a webhook delivery carries (version, event_id, event_type, created_at, test, data). Reading changes nothing: handle the events, then acknowledge their event_id values, and read again while has_more is true. Delivery is at least once, so skip event_id values already handled. Events not acknowledged within 30 days are deleted.",
+          "Oldest unacknowledged events. Acknowledge each event_id once handled; read again while has_more. At least once: skip handled event_id values. Kept 30 days.",
         inputSchema: listEventQueueEventsInputSchema,
         outputSchema: eventQueueEventsOutputSchema,
         annotations: { readOnlyHint: true, openWorldHint: true },
@@ -4420,8 +4440,7 @@ export function registerTools(
       "shipmail_ack_event_queue_events",
       {
         title: "Acknowledge Event Queue Events",
-        description:
-          "Acknowledge handled events by their event_id, which deletes them from the event queue. Idempotent: unknown or already acknowledged IDs are ignored. Returns how many events were deleted.",
+        description: "Acknowledging deletes the events.",
         inputSchema: ackEventQueueEventsInputSchema,
         outputSchema: eventQueueAckOutputSchema,
         annotations: {
@@ -4444,7 +4463,7 @@ export function registerTools(
       {
         title: "List Suppressions",
         description:
-          "List suppressed recipients and newsletter opt-outs, newest first. source tells them apart. A suppression (source suppression) has a reason (hard_bounce, complaint, soft_bounce or manual), a scope (all blocks every send, though email a person writes from a mailbox ignores a soft_bounce entry; a complaint blocks only its own kind of email: marketing for newsletters, transactional for application senders, mailbox for mail sent from a mailbox) and expires_at (null when permanent; soft-bounce pauses last 30 days). An opt-out (source newsletter_optout, reason unsubscribe, scope marketing) is the reader's own choice, with newsletter_id and test_send; only resubscribing the subscriber lifts it. Filter with reason and scope.",
+          "List suppressions and newsletter opt-outs, newest first; source tells them apart. expires_at is null when permanent; a soft bounce lasts 30 days. Scope all blocks every send, MCP sends included; only mail a person writes in a mailbox ignores a soft_bounce. A complaint blocks only its kind: marketing, transactional or mailbox. Only resubscribing lifts an opt-out.",
         inputSchema: listSuppressionsInputSchema,
         outputSchema: suppressionsOutputSchema,
         annotations: { readOnlyHint: true, openWorldHint: false },
@@ -4473,7 +4492,7 @@ export function registerTools(
       {
         title: "Add Suppression",
         description:
-          "Suppress an email address so nothing more is sent to it (reason manual). scope all (the default) blocks every send; marketing blocks newsletter sends only. If an active entry already covers the address it is returned, with its scope widened to all when asked; a permanent entry is never shortened.",
+          "Suppress an address (reason manual). An active entry is returned instead, widened to all if asked; a permanent one never shortens.",
         inputSchema: addSuppressionInputSchema,
         outputSchema: suppressionOutputSchema,
         annotations: {
@@ -4498,7 +4517,7 @@ export function registerTools(
       {
         title: "Remove Suppression",
         description:
-          "Remove the bounce, complaint or manual suppression of one email address. A newsletter opt-out is the reader's consent and is never removed here: when the address also has one, the result says newsletter_optout_remains true; when it has only an opt-out, the call fails with a conflict. Only lifting the opt-out with fresh consent, or resubscribing the subscriber, removes it.",
+          "Remove one address's bounce, complaint or manual suppression. Opt-outs stay: newsletter_optout_remains says so, and an address with only an opt-out returns a conflict.",
         inputSchema: removeSuppressionInputSchema,
         outputSchema: removeSuppressionOutputSchema,
         annotations: {
@@ -4532,7 +4551,7 @@ export function registerTools(
       {
         title: "Remove Suppressions in Bulk",
         description:
-          "Remove the bounce, complaint or manual suppressions of up to 500 email addresses in one call, each as a single removal would. Returns one result per distinct address, in input order: removed, not_found, skipped_consent_opt_out (the address only has a newsletter opt-out, the reader's consent, which is never removed here) or failed (retry that address). newsletter_optout_remains is true when an opt-out still blocks newsletters to the address.",
+          "Up to 500 addresses, one result each in order. Retry failed ones; skipped_consent_opt_out means only an opt-out.",
         inputSchema: removeSuppressionsBatchInputSchema,
         outputSchema: removeSuppressionsBatchOutputSchema,
         annotations: {
@@ -4557,7 +4576,7 @@ export function registerTools(
       {
         title: "Lift Newsletter Opt-Out",
         description:
-          "Lift the organization-wide newsletter opt-out of an email address, which may be in no audience, after the reader opted in again. consent_source records where and how, and is kept with the time. Audience statuses do not change: resubscribe an unsubscribed subscriber in their audience. Fails with a conflict while a bounce, complaint or manual suppression blocks newsletters to the address, and with not found when it has no opt-out. Needs audiences:write and a key not limited to some audiences.",
+          "Lift an address's organization-wide newsletter opt-out after the reader opted in again. Audience statuses stay. Conflict while a suppression blocks newsletters; not found without an opt-out. Needs audiences:write on a key for all audiences.",
         inputSchema: resubscribeNewsletterOptOutInputSchema,
         outputSchema: newsletterOptOutLiftOutputSchema,
         annotations: {
@@ -4583,8 +4602,7 @@ export function registerTools(
       "shipmail_list_customers",
       {
         title: "List Customers",
-        description:
-          "List customers. Filter by an exact email or domain identifier, by an external ID (external_source with external_id), by a tag, or search name, company and identifiers with q; filters combine. Each customer carries its reply time (service_level_id), tags, notes, fields, identifiers and external IDs.",
+        description: "List customers. Filters combine.",
         inputSchema: listCustomersInputSchema,
         outputSchema: customersOutputSchema,
         annotations: { readOnlyHint: true, openWorldHint: false },
@@ -4601,7 +4619,7 @@ export function registerTools(
       "shipmail_get_customer",
       {
         title: "Get Customer",
-        description: "Fetch one customer by ID, such as the customer_id of an inbox conversation.",
+        description: "Fetch a customer, such as an inbox conversation's customer_id.",
         inputSchema: getByIdInputSchema,
         outputSchema: customerOutputSchema,
         annotations: { readOnlyHint: true, openWorldHint: false },
@@ -4619,7 +4637,7 @@ export function registerTools(
       {
         title: "Create Customer",
         description:
-          "Create a customer with its email addresses or domains. Conversations from a matching, verified sender get the customer's reply time, notes and fields. An address or domain owned by another customer is refused with identifier_conflict.",
+          "Verified senders matching its addresses or domains get its reply time, notes and fields. An identifier another customer owns fails with identifier_conflict.",
         inputSchema: createCustomerInputSchema,
         outputSchema: customerOutputSchema,
         annotations: {
@@ -4641,8 +4659,7 @@ export function registerTools(
       "shipmail_update_customer",
       {
         title: "Update Customer",
-        description:
-          "Change a customer. Only the properties you pass change; identifiers, external_ids, fields and tags replace the stored set when given. Changing service_level_id moves the reply clocks of the customer's open conversations.",
+        description: "A new service_level_id moves its open conversations' reply clocks.",
         inputSchema: updateCustomerInputSchema,
         outputSchema: customerOutputSchema,
         annotations: {
@@ -4668,7 +4685,7 @@ export function registerTools(
       {
         title: "Delete Customer",
         description:
-          "Delete a customer with its identifiers and external IDs. Its conversations fall back to the mailbox default reply time. This is destructive.",
+          "Delete a customer. Its conversations fall back to the mailbox default reply time.",
         inputSchema: getByIdInputSchema,
         outputSchema: acknowledgmentOutputSchema,
         annotations: {
@@ -4692,7 +4709,7 @@ export function registerTools(
       {
         title: "Upsert Customer by External ID",
         description:
-          "Create or update the customer a CRM or billing system knows by source and external_id. Calling it again with the same values changes nothing. An address or domain owned by another customer is refused with identifier_conflict and that customer's ID; it is never moved.",
+          "Create or update a customer by source and external_id. Idempotent. An identifier another customer owns fails with identifier_conflict and that customer's ID.",
         inputSchema: upsertCustomerInputSchema,
         outputSchema: customerOutputSchema,
         annotations: {
@@ -4723,7 +4740,7 @@ export function registerTools(
       {
         title: "List Reply Times",
         description:
-          "List the reply times a customer can have: each promises a reply within reply_target_minutes, counted inside business_hours when set.",
+          "List reply times. Each promises a reply within reply_target_minutes, counted in business_hours when set.",
         outputSchema: serviceLevelsOutputSchema,
         annotations: { readOnlyHint: true, openWorldHint: false },
       },
@@ -4739,7 +4756,7 @@ export function registerTools(
       "shipmail_list_customer_fields",
       {
         title: "List Customer Fields",
-        description: "List the custom fields a customer can carry, with their key, label and type.",
+        description: "List customer custom fields.",
         outputSchema: customerFieldsOutputSchema,
         annotations: { readOnlyHint: true, openWorldHint: false },
       },
@@ -4755,8 +4772,7 @@ export function registerTools(
       "shipmail_list_templates",
       {
         title: "List Templates",
-        description:
-          "List stored email templates. Each has a draft (subject, html, text, fallbacks), the {{key}} variables it uses, published_version (the version sends use, null until published) and has_unpublished_changes.",
+        description: "List email templates. published_version is null until published.",
         inputSchema: listTemplatesInputSchema,
         outputSchema: templatesOutputSchema,
         annotations: { readOnlyHint: true, openWorldHint: false },
@@ -4777,8 +4793,7 @@ export function registerTools(
       "shipmail_get_template",
       {
         title: "Get Template",
-        description:
-          "Get one template's draft, its variables (required ones have no fallback and must be passed on every send) and its published version.",
+        description: "A variable without a fallback must be passed on every send.",
         inputSchema: templateByIdInputSchema,
         outputSchema: templateOutputSchema,
         annotations: { readOnlyHint: true, openWorldHint: false },
@@ -4795,8 +4810,7 @@ export function registerTools(
       "shipmail_create_template",
       {
         title: "Create Template",
-        description:
-          "Create an email template. subject, html and text may use {{key}} variables; fallbacks gives a default per key, and a key without one must be passed on every send. Values are inserted as text, never as HTML. The template is a draft until published: set publish to true, or publish it later, before sending it.",
+        description: "Create an email template. Publish it before sending.",
         inputSchema: createTemplateInputSchema,
         outputSchema: templateOutputSchema,
         annotations: {
@@ -4819,7 +4833,7 @@ export function registerTools(
       {
         title: "Update Template",
         description:
-          "Change a template's draft: name, subject, html, text or fallbacks. Sends keep using the published version until the template is published again. Null removes html or text; at least one must remain.",
+          "Change a template's draft. Sends use the published version until you publish again.",
         inputSchema: updateTemplateInputSchema,
         outputSchema: templateOutputSchema,
         annotations: {
@@ -4844,8 +4858,7 @@ export function registerTools(
       "shipmail_delete_template",
       {
         title: "Delete Template",
-        description:
-          "Delete a template and all its versions. Sends that name it fail afterwards. This is destructive.",
+        description: "Deletes all its versions. Sends that name it then fail.",
         inputSchema: templateByIdInputSchema,
         outputSchema: acknowledgmentOutputSchema,
         annotations: {
@@ -4869,7 +4882,7 @@ export function registerTools(
       {
         title: "Publish Template",
         description:
-          "Publish a template's draft as its next version. Sends that do not pin a version use it from then on. Earlier versions stay available.",
+          "Publish a template's draft as its next version. Sends without a pinned version use it.",
         inputSchema: idempotentTemplateByIdInputSchema,
         outputSchema: templateOutputSchema,
         annotations: {
@@ -4892,7 +4905,7 @@ export function registerTools(
       {
         title: "Preview Template",
         description:
-          "Render a template with variables and return the subject, html and text a send would use. Renders the draft unless version is given. Nothing is stored or sent. A missing required variable fails with the keys it needs.",
+          "Render a template's draft, or a version, with variables. Nothing is sent. A missing required variable fails with its keys.",
         inputSchema: previewTemplateInputSchema,
         outputSchema: renderedTemplateOutputSchema,
         annotations: { readOnlyHint: true, openWorldHint: false },
@@ -4909,8 +4922,7 @@ export function registerTools(
       "shipmail_list_template_versions",
       {
         title: "List Template Versions",
-        description:
-          "List a template's published versions, newest first. Each is an immutable snapshot of subject, html, text and fallbacks.",
+        description: "List a template's published versions, newest first.",
         inputSchema: listTemplateVersionsInputSchema,
         outputSchema: templateVersionsOutputSchema,
         annotations: { readOnlyHint: true, openWorldHint: false },
@@ -4932,7 +4944,7 @@ export function registerTools(
       "shipmail_get_template_version",
       {
         title: "Get Template Version",
-        description: "Get one published version of a template.",
+        description: "Get one published template version.",
         inputSchema: templateVersionInputSchema,
         outputSchema: templateVersionOutputSchema,
         annotations: { readOnlyHint: true, openWorldHint: false },
@@ -4950,7 +4962,7 @@ export function registerTools(
       {
         title: "Restore Template Version",
         description:
-          "Copy a published version into the template's draft, replacing the current draft. It does not publish: publish the template to make sends use it.",
+          "Copy a published version into the template's draft, replacing it. Publish to make sends use it.",
         inputSchema: restoreTemplateVersionInputSchema,
         outputSchema: templateOutputSchema,
         annotations: {
@@ -4976,7 +4988,7 @@ export function registerTools(
       "shipmail_list_newsletters",
       {
         title: "List Newsletters",
-        description: "List newsletter drafts and sends in the authenticated Shipmail organization.",
+        description: "List newsletter drafts and sends.",
         inputSchema: listNewslettersInputSchema,
         outputSchema: newslettersOutputSchema,
         annotations: { readOnlyHint: true, openWorldHint: false },
@@ -4993,8 +5005,7 @@ export function registerTools(
       "shipmail_list_newsletter_domains",
       {
         title: "List Newsletter Domains",
-        description:
-          "List configured newsletter sending domains and their verification status in the authenticated Shipmail organization.",
+        description: "List newsletter sending domains and their status.",
         inputSchema: listNewslettersInputSchema,
         outputSchema: newsletterDomainsOutputSchema,
         annotations: { readOnlyHint: true, openWorldHint: false },
@@ -5011,8 +5022,7 @@ export function registerTools(
       "shipmail_get_newsletter_domain",
       {
         title: "Get Newsletter Domain",
-        description:
-          "Get one newsletter sending domain with its verification status and the DNS records to publish.",
+        description: "Status and the DNS records to publish.",
         inputSchema: getNewsletterDomainInputSchema,
         outputSchema: newsletterDomainOutputSchema,
         annotations: { readOnlyHint: true, openWorldHint: false },
@@ -5030,7 +5040,7 @@ export function registerTools(
       {
         title: "Create Newsletter Domain",
         description:
-          "Set up a newsletter sending subdomain of a domain you own. Returns the domain with dns_records: publish them at the DNS host, then verify the domain. Calling it again for a setup that stopped part way resumes it.",
+          "Set up a newsletter sending subdomain. Publish the returned dns_records, then verify. Calling again resumes a partial setup.",
         inputSchema: createNewsletterDomainInputSchema,
         outputSchema: newsletterDomainOutputSchema,
         annotations: {
@@ -5055,8 +5065,7 @@ export function registerTools(
       "shipmail_verify_newsletter_domain",
       {
         title: "Verify Newsletter Domain",
-        description:
-          "Check a newsletter domain's published DNS records now and return it with the status of each record. DNS can take minutes to propagate; call again later if a record is still pending.",
+        description: "Check DNS records now. Call again later while one is pending.",
         inputSchema: newsletterDomainByIdInputSchema,
         outputSchema: newsletterDomainOutputSchema,
         annotations: {
@@ -5081,8 +5090,7 @@ export function registerTools(
       "shipmail_delete_newsletter_domain",
       {
         title: "Delete Newsletter Domain",
-        description:
-          "Delete a newsletter sending domain. Refused while a draft or active newsletter uses it.",
+        description: "Refused while a draft or active newsletter uses it.",
         inputSchema: newsletterDomainByIdInputSchema,
         outputSchema: acknowledgmentOutputSchema,
         annotations: {
@@ -5105,7 +5113,7 @@ export function registerTools(
       "shipmail_list_newsletter_sender_identities",
       {
         title: "List Newsletter Sender Identities",
-        description: "List configured newsletter sender identities and their IDs.",
+        description: "List newsletter sender identities.",
         inputSchema: listNewslettersInputSchema,
         outputSchema: newsletterSenderIdentitiesOutputSchema,
         annotations: { readOnlyHint: true, openWorldHint: false },
@@ -5124,8 +5132,7 @@ export function registerTools(
       "shipmail_get_newsletter_sender_identity",
       {
         title: "Get Newsletter Sender Identity",
-        description:
-          "Get one newsletter sender identity: its From name and address, business name, footer, domain status and whether it is the default.",
+        description: "Get a newsletter sender identity.",
         inputSchema: getNewsletterSenderIdentityInputSchema,
         outputSchema: newsletterSenderIdentityOutputSchema,
         annotations: { readOnlyHint: true, openWorldHint: false },
@@ -5146,8 +5153,7 @@ export function registerTools(
       "shipmail_create_newsletter_sender_identity",
       {
         title: "Create Newsletter Sender Identity",
-        description:
-          "Create the From name, business name and footer newsletters are sent with, on a newsletter domain. The organization's first identity becomes the default unless make_default is false; make_default true makes this one the default.",
+        description: "Create a newsletter sender identity on a newsletter domain.",
         inputSchema: createNewsletterSenderIdentityInputSchema,
         outputSchema: newsletterSenderIdentityOutputSchema,
         annotations: {
@@ -5176,8 +5182,7 @@ export function registerTools(
       "shipmail_update_newsletter_sender_identity",
       {
         title: "Update Newsletter Sender Identity",
-        description:
-          "Change a sender identity. Fields left out keep their value. make_default true makes it the default; false stops it being the default; left out, the default is unchanged.",
+        description: "Omitted fields stay.",
         inputSchema: updateNewsletterSenderIdentityInputSchema,
         outputSchema: newsletterSenderIdentityOutputSchema,
         annotations: {
@@ -5210,7 +5215,7 @@ export function registerTools(
       "shipmail_delete_newsletter_sender_identity",
       {
         title: "Delete Newsletter Sender Identity",
-        description: "Delete a sender identity. Refused while a newsletter uses it.",
+        description: "Refused while a newsletter uses it.",
         inputSchema: newsletterSenderIdentityByIdInputSchema,
         outputSchema: acknowledgmentOutputSchema,
         annotations: {
@@ -5237,7 +5242,7 @@ export function registerTools(
       "shipmail_list_newsletter_assets",
       {
         title: "List Newsletter Assets",
-        description: "List reusable newsletter images and videos with their asset IDs.",
+        description: "List reusable newsletter images and videos.",
         inputSchema: listNewsletterAssetsInputSchema,
         outputSchema: newsletterAssetsOutputSchema,
         annotations: { readOnlyHint: true, openWorldHint: false },
@@ -5254,8 +5259,7 @@ export function registerTools(
       "shipmail_register_newsletter_asset",
       {
         title: "Register Newsletter Asset",
-        description:
-          "Register an existing Shipmail-hosted image or video URL as a reusable newsletter asset without re-uploading bytes.",
+        description: "Register a Shipmail-hosted image or video URL as an asset.",
         inputSchema: registerNewsletterAssetInputSchema,
         outputSchema: newsletterAssetOutputSchema,
         annotations: {
@@ -5281,7 +5285,7 @@ export function registerTools(
       {
         title: "Upload Newsletter Media With File",
         description:
-          "Open a review card for a conversation or library image or video when the host supports MCP Apps file handoff. The component uploads only after the user presses its action.",
+          "Open a review card for a conversation or library image or video, on hosts with MCP Apps. It uploads only when the user presses its button.",
         inputSchema: uploadNewsletterAssetWithFileInputSchema,
         outputSchema: newsletterAssetUploaderOutputSchema,
         annotations: {
@@ -5316,7 +5320,7 @@ export function registerTools(
       {
         title: "Prepare Newsletter Asset Upload",
         description:
-          "Create a five-minute direct newsletter media upload bound to the organization, filename, content type, byte size, and SHA-256 digest. PUT the unmodified bytes to upload_url with upload_headers, upload the JPEG poster when the response is for a video, then POST an empty body to complete_url. Object and completion URLs are single-use. Use it only for a local file the user named for this newsletter. Never put base64 bytes in tool arguments or show a prepared URL.",
+          "Five-minute upload for a local file the user named. PUT the bytes to upload_url with upload_headers (and the JPEG poster for a video), then POST an empty body to complete_url. Never pass base64 or show the URL.",
         inputSchema: prepareNewsletterAssetUploadInputSchema,
         outputSchema: newsletterAssetUploadPreparationOutputSchema,
         annotations: {
@@ -5388,8 +5392,7 @@ export function registerTools(
       "shipmail_get_newsletter",
       {
         title: "Get Newsletter",
-        description:
-          "Fetch one newsletter draft or send by ID, including content, delivery counters, and lifecycle timestamps.",
+        description: "Fetch a newsletter with content and delivery counters.",
         inputSchema: getByIdInputSchema,
         outputSchema: newsletterOutputSchema,
         annotations: { readOnlyHint: true, openWorldHint: false },
@@ -5407,7 +5410,7 @@ export function registerTools(
       {
         title: "Preview Newsletter",
         description:
-          "Render a newsletter into the full email exactly as delivered: subject, HTML and text with the footer (business name, postal address, unsubscribe link) and the headers such as List-Unsubscribe and Reply-To, plus archive HTML, warnings and a counted URL breakdown. Links are not tracked. preview_as renders for sample merge values (the default) or for one subscriber a send would reach; a subscriber preview needs the audiences:read scope and fails with not found for a reader the send would skip. Pass design to preview a proposed design without saving it.",
+          "Render a newsletter as delivered, with warnings. A subscriber preview of a skipped reader fails with not found.",
         inputSchema: previewNewsletterInputSchema,
         outputSchema: newsletterPreviewOutputSchema,
         annotations: { readOnlyHint: true, openWorldHint: false },
@@ -5433,7 +5436,7 @@ export function registerTools(
       {
         title: "List Newsletter Recipients",
         description:
-          "List each reader's result for a newsletter, newest first: status (pending, retrying, sending, sent, delivered, bounced, complained, failed, skipped, unsubscribed), a reason code for skips and failures (such as opted_out, suppressed, dormant or send_failed), and when it was sent, delivered, bounced, complained or unsubscribed. Filter by status or reason. Needs the audiences:read scope as well as newsletters:read.",
+          "List each reader's result for a newsletter, newest first. Filter by status or reason. Needs audiences:read too.",
         inputSchema: listNewsletterRecipientsInputSchema,
         outputSchema: newsletterRecipientsOutputSchema,
         annotations: { readOnlyHint: true, openWorldHint: false },
@@ -5451,7 +5454,7 @@ export function registerTools(
       {
         title: "Get Newsletter Recipient by Email",
         description:
-          "Get one reader's result for a newsletter by email address: whether it was sent, delivered, bounced or skipped, and why. Not found when the address was not a recipient of that newsletter. Needs the audiences:read scope as well as newsletters:read.",
+          "Get one reader's result for a newsletter by email address. Not found when the address was not a recipient. Needs audiences:read too.",
         inputSchema: getNewsletterRecipientByEmailInputSchema,
         outputSchema: newsletterRecipientOutputSchema,
         annotations: { readOnlyHint: true, openWorldHint: false },
@@ -5472,8 +5475,7 @@ export function registerTools(
       "shipmail_create_newsletter",
       {
         title: "Create Newsletter",
-        description:
-          "Create a newsletter draft for an audience and sender identity. Shipmail renders blocks to email-safe HTML and text. Pass content_markdown to write the body in Markdown instead; it is converted to blocks. Paragraph, quote, callout, list-item, and column bodies accept text or sanitized inline HTML. styled applies Shipmail's email theme. plain preserves HTML without injected styles, width, or centering. track_engagement turns on open and click tracking for this issue; it is off by default.",
+        description: "Create a newsletter draft from blocks or content_markdown.",
         inputSchema: createNewsletterInputSchema,
         outputSchema: newsletterOutputSchema,
         annotations: {
@@ -5498,8 +5500,7 @@ export function registerTools(
       "shipmail_create_newsletter_from_changelog",
       {
         title: "Create Newsletter From Changelog",
-        description:
-          "Create a newsletter draft from changelog entries, attached media, tone, and an optional final CTA. Shipmail renders entries into email-safe blocks. styled applies Shipmail's email theme. plain preserves HTML without injected styles, width, or centering.",
+        description: "Draft a newsletter from changelog entries.",
         inputSchema: createNewsletterFromChangelogInputSchema,
         outputSchema: newsletterOutputSchema,
         annotations: {
@@ -5525,7 +5526,7 @@ export function registerTools(
       {
         title: "Update Newsletter",
         description:
-          "Update an editable newsletter draft or future scheduled newsletter. Changing message content, presentation, or audience returns a scheduled newsletter to draft and clears scheduled_at; inspect the returned status, send a new test, and schedule again. Name, feed link, and send-window changes can keep the schedule. content_markdown replaces the body with blocks converted from Markdown. Paragraph, quote, callout, list-item, and column bodies accept text or sanitized inline HTML. body_text alone updates the plain-text override when blocks exist. Sending and sent newsletters cannot be edited. Concurrent saves return conflict (409). styled applies Shipmail's email theme. plain preserves HTML without injected styles, width, or centering. track_engagement turns open and click tracking on or off for this issue.",
+          "Omitted fields keep their current value, except view_in_browser, which follows an archive_visibility change. A content, presentation or audience change returns it to draft and clears scheduled_at: test and schedule again. body_text alone updates the plain-text override. Concurrent saves return 409.",
         inputSchema: updateNewsletterInputSchema,
         outputSchema: newsletterOutputSchema,
         annotations: {
@@ -5577,6 +5578,7 @@ export function registerTools(
               ...(rest.subject_test_hours !== undefined
                 ? { subject_test_hours: rest.subject_test_hours }
                 : {}),
+              ...(rest.topics !== undefined ? { topics: rest.topics } : {}),
             },
             mutationOptions(args),
           ),
@@ -5585,13 +5587,34 @@ export function registerTools(
     );
   });
 
+  registerIfAllowed("shipmail_duplicate_newsletter", () => {
+    server.registerTool(
+      "shipmail_duplicate_newsletter",
+      {
+        title: "Duplicate Newsletter Draft",
+        description: "Copy a newsletter draft into a new draft.",
+        inputSchema: idempotentByIdInputSchema,
+        outputSchema: newsletterOutputSchema,
+        annotations: {
+          readOnlyHint: false,
+          destructiveHint: false,
+          idempotentHint: true,
+          openWorldHint: false,
+        },
+      },
+      async (args) =>
+        runTool("shipmail_duplicate_newsletter", newsletterOutputSchema, async () => ({
+          newsletter: await client.newsletters.duplicate(args.id, mutationOptions(args)),
+        })),
+    );
+  });
+
   registerIfAllowed("shipmail_run_newsletter_preflight", () => {
     server.registerTool(
       "shipmail_run_newsletter_preflight",
       {
         title: "Run Newsletter Preflight",
-        description:
-          "Run preflight checks for one newsletter. Run it before a test send or a schedule.",
+        description: "Run preflight checks for a newsletter.",
         inputSchema: idempotentByIdInputSchema,
         outputSchema: newsletterPreflightOutputSchema,
         annotations: {
@@ -5639,7 +5662,7 @@ export function registerTools(
       "shipmail_schedule_newsletter",
       {
         title: "Schedule Newsletter",
-        description: "Schedule a newsletter for delivery to its audience.",
+        description: "Schedule delivery to the audience.",
         inputSchema: scheduleNewsletterInputSchema,
         outputSchema: newsletterOutputSchema,
         annotations: {
@@ -5668,8 +5691,7 @@ export function registerTools(
       "shipmail_send_newsletter_to_more",
       {
         title: "Send Newsletter To More Subscribers",
-        description:
-          "Send a newsletter that was scheduled with a limit to the next most engaged subscribers it held, or to all of them. Nobody gets the newsletter twice. held_count on the newsletter says how many are waiting.",
+        description: "Send a limited newsletter to more held subscribers. Nobody gets it twice.",
         inputSchema: sendNewsletterToMoreInputSchema,
         outputSchema: newsletterOutputSchema,
         annotations: {
@@ -5695,8 +5717,7 @@ export function registerTools(
       "shipmail_cancel_newsletter",
       {
         title: "Cancel Newsletter",
-        description:
-          "Cancel a scheduled, paused, or sending newsletter. Already sent messages cannot be recalled.",
+        description: "Cancel a scheduled, paused or sending newsletter. Sent messages stay sent.",
         inputSchema: idempotentByIdInputSchema,
         outputSchema: newsletterOutputSchema,
         annotations: {
@@ -5740,8 +5761,7 @@ export function registerTools(
       "shipmail_list_audiences",
       {
         title: "List Audiences",
-        description:
-          "List newsletter audiences in the authenticated Shipmail organization, with member and subscribed counts.",
+        description: "List audiences with counts.",
         inputSchema: listAudiencesInputSchema,
         outputSchema: audiencesOutputSchema,
         annotations: { readOnlyHint: true, openWorldHint: false },
@@ -5758,7 +5778,7 @@ export function registerTools(
       "shipmail_get_audience",
       {
         title: "Get Audience",
-        description: "Fetch one newsletter audience, including member and subscribed counts.",
+        description: "Fetch a newsletter audience with its counts.",
         inputSchema: getByIdInputSchema,
         outputSchema: audienceOutputSchema,
         annotations: { readOnlyHint: true, openWorldHint: false },
@@ -5775,7 +5795,7 @@ export function registerTools(
       "shipmail_get_audience_design",
       {
         title: "Get Audience Design",
-        description: "Get an audience's draft design, published design and published version ID.",
+        description: "Get an audience's draft and published design.",
         inputSchema: getByIdInputSchema,
         outputSchema: audienceDesignOutputSchema,
         annotations: { readOnlyHint: true, openWorldHint: false },
@@ -5792,7 +5812,7 @@ export function registerTools(
       "shipmail_update_audience_design",
       {
         title: "Update Audience Design Draft",
-        description: "Replace an audience's entire draft design. The draft stays unpublished.",
+        description: "Replace an audience's whole draft design. It stays unpublished.",
         inputSchema: updateAudienceDesignInputSchema,
         outputSchema: audienceDesignOutputSchema,
         annotations: {
@@ -5815,7 +5835,7 @@ export function registerTools(
       {
         title: "Publish Audience Design",
         description:
-          "Publish an audience's saved design after asking the user to approve the previewed design. Pass that exact design as expected_draft. If the saved draft changed, the tool returns a conflict. Publishing restyles styled draft issues and updates the website design. Sent and scheduled issues keep their designs.",
+          "Ask the user to approve the preview, then pass it as expected_draft; a changed draft returns a conflict. Restyles styled drafts and the website.",
         inputSchema: publishAudienceDesignInputSchema,
         outputSchema: audienceDesignOutputSchema,
         annotations: {
@@ -5837,8 +5857,7 @@ export function registerTools(
       "shipmail_create_audience",
       {
         title: "Create Audience",
-        description:
-          "Create a newsletter audience. consent_source is a required attestation of where and how these people opted in.",
+        description: "Create a newsletter audience.",
         inputSchema: createAudienceInputSchema,
         outputSchema: audienceOutputSchema,
         annotations: {
@@ -5861,7 +5880,7 @@ export function registerTools(
       {
         title: "Update Audience",
         description:
-          "Update a newsletter audience: its name, description, what new issues created in the dashboard start with (View in browser link, open and click tracking, Publish to, UTM tags, feed title link), list cleanup settings (including whether a cold subscriber first gets the last-chance email), or the wording of its confirmation and last-chance emails. Show the user any new email wording before saving it.",
+          "Update a newsletter audience. Show the user new confirmation or last-chance email wording before saving.",
         inputSchema: updateAudienceInputSchema,
         outputSchema: audienceOutputSchema,
         annotations: {
@@ -5886,7 +5905,7 @@ export function registerTools(
       {
         title: "Delete Audience",
         description:
-          "Delete a newsletter audience. Destructive: cascades all its subscribers. Newsletters keep their history.",
+          "Delete a newsletter audience and all its subscribers. Newsletters keep their history.",
         inputSchema: idempotentByIdInputSchema,
         outputSchema: acknowledgmentOutputSchema,
         annotations: {
@@ -5910,7 +5929,7 @@ export function registerTools(
       {
         title: "Get Audience Feed",
         description:
-          "Fetch an audience's Atom feed settings and current URL. Anyone with the URL can read the feed.",
+          "Fetch an audience's Atom feed settings and URL. Anyone with the URL can read the feed.",
         inputSchema: audienceFeedInputSchema,
         outputSchema: audienceFeedOutputSchema,
         annotations: { readOnlyHint: true, openWorldHint: false },
@@ -5927,8 +5946,7 @@ export function registerTools(
       "shipmail_update_audience_feed",
       {
         title: "Update Audience Feed",
-        description:
-          "Enable or disable an audience's Atom feed, update its public metadata and canonical URL, or set its 10 to 100 entry limit.",
+        description: "Turn an audience's Atom feed on or off or change its settings.",
         inputSchema: updateAudienceFeedInputSchema,
         outputSchema: audienceFeedOutputSchema,
         annotations: {
@@ -5953,7 +5971,7 @@ export function registerTools(
       {
         title: "Rotate Audience Feed URL",
         description:
-          "Generate a replacement feed URL. The current URL redirects to it until the next rotation, which permanently breaks the oldest URL.",
+          "Generate a new feed URL. The current URL redirects to it until the next rotation.",
         inputSchema: audienceFeedMutationInputSchema,
         outputSchema: audienceFeedOutputSchema,
         annotations: {
@@ -5976,7 +5994,7 @@ export function registerTools(
       {
         title: "Revoke Audience Feed URLs",
         description:
-          "Immediately disable the current and every previous feed URL, then return a replacement. Existing readers must subscribe again.",
+          "Disable every current and past feed URL now and return a new one. Readers must subscribe again.",
         inputSchema: audienceFeedMutationInputSchema,
         outputSchema: audienceFeedOutputSchema,
         annotations: {
@@ -5999,7 +6017,7 @@ export function registerTools(
       {
         title: "List Audience Segments",
         description:
-          "List an audience's saved segments with their rules and how many subscribed members each matches now. A segment's id is what segment_id takes in a block's visibility: show the block only to readers in it, or to everyone except them.",
+          "List an audience's segments with their rules and current match counts. A segment's id is segment_id in a block's visibility.",
         inputSchema: listSegmentsInputSchema,
         outputSchema: segmentsOutputSchema,
         annotations: { readOnlyHint: true, openWorldHint: false },
@@ -6016,8 +6034,7 @@ export function registerTools(
       "shipmail_get_audience_segment",
       {
         title: "Get Audience Segment",
-        description:
-          "Fetch one saved segment of an audience with its rules and how many subscribed members it matches now.",
+        description: "Rules and current match count.",
         inputSchema: getSegmentInputSchema,
         outputSchema: segmentOutputSchema,
         annotations: { readOnlyHint: true, openWorldHint: false },
@@ -6035,7 +6052,7 @@ export function registerTools(
       {
         title: "Create Audience Segment",
         description:
-          "Save a segment of an audience: a name unique in the audience and 1 to 10 rules on merge fields, join date, engagement tier, last sign of life or issues received, matched all or any. Sends nothing. Use the returned id as segment_id in a block's visibility.",
+          "Save a segment of rules. Sends nothing. Its id is a block visibility's segment_id.",
         inputSchema: createSegmentInputSchema,
         outputSchema: segmentOutputSchema,
         annotations: {
@@ -6060,7 +6077,7 @@ export function registerTools(
       {
         title: "Update Audience Segment",
         description:
-          "Rename a segment, replace its rules, or both. A newsletter not yet scheduled uses the new rules; a scheduled one keeps the readers fixed when it was scheduled.",
+          "Rename a segment or replace its rules. An unscheduled newsletter uses the new rules; a scheduled one keeps its readers.",
         inputSchema: updateSegmentInputSchema,
         outputSchema: segmentOutputSchema,
         annotations: {
@@ -6090,7 +6107,7 @@ export function registerTools(
       {
         title: "Delete Audience Segment",
         description:
-          "Delete a saved segment. Refused with a 409 conflict while any newsletter of the audience sends to it, which only the dashboard can set. A block limited to it does not stop the delete, but a draft with such a block then fails preflight until the block is changed.",
+          "Delete a segment. Returns 409 while a newsletter sends to it. A draft with a block limited to it then fails preflight.",
         inputSchema: deleteSegmentInputSchema,
         outputSchema: acknowledgmentOutputSchema,
         annotations: {
@@ -6117,7 +6134,7 @@ export function registerTools(
       "shipmail_list_newsletter_flows",
       {
         title: "List Newsletter Flows",
-        description: "List the newsletter flows visible to this key. You can filter by audience.",
+        description: "List newsletter flows.",
         inputSchema: listNewsletterFlowsInputSchema,
         outputSchema: newsletterFlowListOutputSchema,
       },
@@ -6134,7 +6151,7 @@ export function registerTools(
       {
         title: "Create Newsletter Flow",
         description:
-          "Create an off flow and its initial draft. Templates with emails need a configured newsletter sender.",
+          "Create a flow, turned off, with its initial draft. Templates with emails need a newsletter sender.",
         inputSchema: createNewsletterFlowInputSchema,
         outputSchema: newsletterFlowDetailSchema,
       },
@@ -6151,7 +6168,7 @@ export function registerTools(
       {
         title: "Get Newsletter Flow",
         description:
-          "Get the flow, the published version, the draft revision and the email update timestamps.",
+          "Get a flow, its published version, draft revision and email update timestamps.",
         inputSchema: newsletterFlowByIdInputSchema,
         outputSchema: newsletterFlowDetailSchema,
       },
@@ -6167,7 +6184,7 @@ export function registerTools(
       "shipmail_update_newsletter_flow",
       {
         title: "Update Newsletter Flow",
-        description: "Rename the flow or turn it on or off. Turning it on can send emails.",
+        description: "Rename a flow or turn it on or off. Turning it on can send emails.",
         inputSchema: updateNewsletterFlowInputSchema,
         outputSchema: newsletterFlowSchema,
       },
@@ -6202,7 +6219,7 @@ export function registerTools(
       {
         title: "Save Newsletter Flow Draft",
         description:
-          "Replace the complete draft graph at this revision. Reload the flow if the server returns draft_changed.",
+          "Replace the whole draft graph at this revision. A set_field step with null clears the field. On draft_changed, reload the flow.",
         inputSchema: saveNewsletterFlowDraftInputSchema,
         outputSchema: newsletterFlowVersionSchema,
       },
@@ -6220,7 +6237,7 @@ export function registerTools(
       {
         title: "Publish Newsletter Flow",
         description:
-          "Publish a draft revision with the email update timestamps from Get Newsletter Flow. Active runs keep their version unless move_runs is true and their path matches. Wait for legacy reader conversion before using move_runs.",
+          "Publish a draft revision with the email update timestamps from Get Newsletter Flow. Active runs keep their version unless move_runs is true and their path matches. Wait for legacy reader conversion before move_runs.",
         inputSchema: publishNewsletterFlowInputSchema,
         outputSchema: publishNewsletterFlowOutputSchema,
       },
@@ -6237,7 +6254,7 @@ export function registerTools(
       "shipmail_resume_newsletter_flow",
       {
         title: "Resume Newsletter Flow",
-        description: "Clear the health pause so runs can continue when the flow is on.",
+        description: "Clear a flow's health pause so runs continue when it is on.",
         inputSchema: newsletterFlowMutationInputSchema,
         outputSchema: newsletterFlowSchema,
       },
@@ -6254,7 +6271,7 @@ export function registerTools(
       {
         title: "Create Newsletter Flow Email",
         description:
-          "Create an email for this flow. Use its newsletter_id in an email step and its updated_at at publish time.",
+          "Create a flow email. Use its newsletter_id in an email step and its updated_at when publishing.",
         inputSchema: createNewsletterFlowEmailInputSchema,
         outputSchema: newsletterFlowEmailSchema,
       },
@@ -6272,7 +6289,7 @@ export function registerTools(
       {
         title: "Update Newsletter Flow Email",
         description:
-          "Edit a flow email, including one used by a running flow. Use the returned updated_at at publish time.",
+          "Edit a flow email, even in a running flow. Use the returned updated_at when publishing.",
         inputSchema: updateNewsletterFlowEmailInputSchema,
         outputSchema: newsletterFlowEmailSchema,
       },
@@ -6289,8 +6306,7 @@ export function registerTools(
       "shipmail_get_newsletter_flow_stats",
       {
         title: "Get Newsletter Flow Stats",
-        description:
-          "Get step event counts for one published version and active run counts across all versions.",
+        description: "Get step event counts for one published version and active run counts.",
         inputSchema: getNewsletterFlowStatsInputSchema,
         outputSchema: newsletterFlowStatsSchema,
       },
@@ -6306,7 +6322,7 @@ export function registerTools(
       "shipmail_list_newsletter_flow_runs",
       {
         title: "List Newsletter Flow Runs",
-        description: "List runs for a flow. You can filter by state and subscriber.",
+        description: "List a flow's runs.",
         inputSchema: listNewsletterFlowRunsInputSchema,
         outputSchema: newsletterFlowRunListOutputSchema,
       },
@@ -6331,7 +6347,7 @@ export function registerTools(
       {
         title: "Start Newsletter Flow Runs",
         description:
-          "Start runs for up to 100 subscribers on a published flow that is on. Returns one result per input subscriber.",
+          "Start runs for up to 100 subscribers on a published flow that is on. One result per subscriber.",
         inputSchema: startNewsletterFlowRunsInputSchema,
         outputSchema: startNewsletterFlowRunsOutputSchema,
       },
@@ -6352,7 +6368,7 @@ export function registerTools(
       "shipmail_stop_newsletter_flow_run",
       {
         title: "Stop Newsletter Flow Run",
-        description: "Stop one run. The recipient must be visible to the API key.",
+        description: "Stop one run.",
         inputSchema: stopNewsletterFlowRunInputSchema,
         outputSchema: acknowledgmentOutputSchema,
       },
@@ -6370,7 +6386,7 @@ export function registerTools(
       {
         title: "Get Welcome Sequence",
         description:
-          "Fetch an audience's welcome sequence: whether it runs or paused, its emails in order with their waits and send counts, and how many readers are in it.",
+          "Fetch an audience's welcome sequence: state, emails with waits and send counts, and readers in it.",
         inputSchema: getWelcomeSequenceInputSchema,
         outputSchema: welcomeSequenceOutputSchema,
         annotations: { readOnlyHint: true, openWorldHint: false },
@@ -6388,7 +6404,7 @@ export function registerTools(
       {
         title: "Turn Welcome Sequence On Or Off",
         description:
-          "Turn an audience's welcome sequence on or off. While it is on, every reader who subscribes through a signup form or the API (or confirms, with double opt-in) gets its emails, at most 100 per audience in any ten minutes. Turning it on also resumes a sequence paused on bounces or complaints.",
+          "Turn an audience's welcome sequence on or off. At most 100 emails per audience per ten minutes. Turning on resumes a sequence paused on bounces or complaints.",
         inputSchema: updateWelcomeSequenceInputSchema,
         outputSchema: welcomeSequenceOutputSchema,
         annotations: {
@@ -6415,7 +6431,7 @@ export function registerTools(
       {
         title: "Add Welcome Email (Deprecated)",
         description:
-          "Deprecated. Edit converted sequences with the newsletter flow tools. Add an email to the end of an audience's welcome sequence, written as blocks or content_markdown. wait_minutes counts from the previous email, or from the subscribe for the first one. condition clicked or not_clicked sends it only to readers who did or did not click a link in an earlier welcome email; a not_clicked email right after a clicked one goes to exactly the readers that one left out. When the sequence is on, readers in it get this email.",
+          "Deprecated: use the newsletter flow tools. Add an email at the end of a welcome sequence. If the sequence is on, readers in it get it.",
         inputSchema: createWelcomeStepInputSchema,
         outputSchema: welcomeStepOutputSchema,
         annotations: {
@@ -6444,7 +6460,7 @@ export function registerTools(
       {
         title: "Update Welcome Email (Deprecated)",
         description:
-          "Deprecated. Edit converted sequences with the newsletter flow tools. Change a welcome email's subject, body (blocks or content_markdown), sender, tracking, wait or click condition. Readers already past it are not affected.",
+          "Deprecated: use the newsletter flow tools. Change a welcome email; omitted fields, condition included, keep their value. Readers past it are not affected.",
         inputSchema: updateWelcomeStepInputSchema,
         outputSchema: welcomeStepOutputSchema,
         annotations: {
@@ -6474,7 +6490,7 @@ export function registerTools(
       {
         title: "Remove Welcome Email (Deprecated)",
         description:
-          "Deprecated. Edit converted sequences with the newsletter flow tools. Remove an email from a welcome sequence. Readers waiting for it go on to the next email. A running sequence keeps at least one email.",
+          "Deprecated: use the newsletter flow tools. Remove a welcome email. A running sequence keeps at least one.",
         inputSchema: deleteWelcomeStepInputSchema,
         outputSchema: acknowledgmentOutputSchema,
         annotations: {
@@ -6501,8 +6517,7 @@ export function registerTools(
       "shipmail_list_subscribers",
       {
         title: "List Subscribers",
-        description:
-          "List subscribers in a newsletter audience. Filter by status or an exact email address.",
+        description: "List an audience's subscribers.",
         inputSchema: listSubscribersInputSchema,
         outputSchema: subscribersOutputSchema,
         annotations: { readOnlyHint: true, openWorldHint: false },
@@ -6519,7 +6534,7 @@ export function registerTools(
       "shipmail_get_subscriber",
       {
         title: "Get Subscriber",
-        description: "Fetch one subscriber in an audience by its subscriber ID.",
+        description: "Fetch a subscriber.",
         inputSchema: getSubscriberInputSchema,
         outputSchema: subscriberOutputSchema,
         annotations: { readOnlyHint: true, openWorldHint: false },
@@ -6536,7 +6551,7 @@ export function registerTools(
       "shipmail_get_subscriber_by_email",
       {
         title: "Get Subscriber by Email",
-        description: "Look up a subscriber in an audience by email address.",
+        description: "Find a subscriber by email address.",
         inputSchema: getSubscriberByEmailInputSchema,
         outputSchema: subscriberOutputSchema,
         annotations: { readOnlyHint: true, openWorldHint: false },
@@ -6554,7 +6569,7 @@ export function registerTools(
       {
         title: "Add Subscriber",
         description:
-          "Add one subscriber to an audience (single opt-in). Returns a per-row outcome (created, updated, or a skip reason); it never throws for a suppressed or invalid address.",
+          "Add one subscriber (single opt-in). A suppressed or invalid address returns a skip outcome, not an error.",
         inputSchema: addSubscriberInputSchema,
         outputSchema: subscriberResultOutputSchema,
         annotations: {
@@ -6579,7 +6594,7 @@ export function registerTools(
       {
         title: "Add Subscribers (batch)",
         description:
-          "Add up to 1000 subscribers to an audience in one call (single opt-in). Returns a per-row outcome for each address; skipped_invalid rows carry a reason code, and a typo carries the corrected address in suggestion. Before importing a list, call this with dry_run: true first: it returns each row's outcome without adding anyone, so you can fix or drop bad rows. A dry run does not check the subscriber cap or the monthly add quota, and dry runs are limited to 10,000 addresses a day per organization.",
+          "Add up to 1000 subscribers (single opt-in), one outcome per row. Before an import, run it with dry_run: true. Dry runs skip cap and quota checks. 10,000 addresses a day per organization.",
         inputSchema: addSubscribersBatchInputSchema,
         outputSchema: subscribersBatchOutputSchema,
         annotations: {
@@ -6608,7 +6623,7 @@ export function registerTools(
       "shipmail_update_subscriber",
       {
         title: "Update Subscriber",
-        description: "Update a subscriber's display name or merge fields.",
+        description: "Update a subscriber's name or merge fields.",
         inputSchema: updateSubscriberInputSchema,
         outputSchema: subscriberOutputSchema,
         annotations: {
@@ -6637,8 +6652,7 @@ export function registerTools(
       "shipmail_unsubscribe_subscriber",
       {
         title: "Unsubscribe Subscriber",
-        description:
-          "Unsubscribe a subscriber. By default writes an organization-wide opt-out so no newsletter of the organization reaches them. With scope audience, they leave this audience only and the organization's other audiences still reach them.",
+        description: "Unsubscribe a subscriber.",
         inputSchema: unsubscribeSubscriberInputSchema,
         outputSchema: subscriberOutputSchema,
         annotations: {
@@ -6666,7 +6680,7 @@ export function registerTools(
       {
         title: "Resubscribe Subscriber",
         description:
-          "Resubscribe a subscriber after renewed opt-in. Removes their unsubscribe from this audience and marks them active again. The consent covers this audience only: an organization-wide newsletter opt-out is lifted, and the subscriber becomes unsubscribed in each other audience where they were still subscribed or dormant.",
+          "Resubscribe a subscriber in this audience after renewed opt-in. This lifts an organization-wide opt-out and unsubscribes them from the other audiences they were in.",
         inputSchema: resubscribeSubscriberInputSchema,
         outputSchema: subscriberOutputSchema,
         annotations: {
@@ -6696,7 +6710,7 @@ export function registerTools(
       {
         title: "Resend Subscriber Confirmation",
         description:
-          "Send the double opt-in confirmation email again to pending subscribers of an audience. Each call emails real subscribers. Without subscriber_ids it emails every eligible pending subscriber, at most 500 per call; remaining says how many are left. A subscriber is emailed only when they signed up at most 30 days ago, had fewer than 3 resends, and got no confirmation email in the last 24 hours. Each email carries a new link valid 7 days, and the old link stops working.",
+          "Resend the double opt-in confirmation to an audience's pending subscribers. Each call emails real subscribers, 500 per call; remaining counts the rest. Only to signups under 30 days old, with under 3 resends and none in 24 hours. The new link lasts 7 days; the old one stops working.",
         inputSchema: resendSubscriberConfirmationInputSchema,
         outputSchema: confirmationResendOutputSchema,
         annotations: {
@@ -6726,8 +6740,7 @@ export function registerTools(
       "shipmail_remove_subscriber",
       {
         title: "Remove Subscriber",
-        description:
-          "Permanently delete a subscriber row from an audience. This hard-deletes the row and does not preserve opt-out history.",
+        description: "Permanently delete a subscriber, without keeping opt-out history.",
         inputSchema: subscriberActionInputSchema,
         outputSchema: acknowledgmentOutputSchema,
         annotations: {
@@ -6749,13 +6762,31 @@ export function registerTools(
     );
   });
 
+  registerIfAllowed("shipmail_list_calendars", () => {
+    server.registerTool(
+      "shipmail_list_calendars",
+      {
+        title: "List Calendars",
+        description:
+          "List a mailbox's calendars, then its owner's read-only subscribed calendars (xcal_), shown only when acting for the owner.",
+        inputSchema: listCalendarsInputSchema,
+        outputSchema: calendarsOutputSchema,
+        annotations: { readOnlyHint: true, openWorldHint: false },
+      },
+      async (args) =>
+        runTool("shipmail_list_calendars", calendarsOutputSchema, async () =>
+          client.calendar.listCalendars({ mailbox: args.mailbox }),
+        ),
+    );
+  });
+
   registerIfAllowed("shipmail_list_calendar_events", () => {
     server.registerTool(
       "shipmail_list_calendar_events",
       {
         title: "List Calendar Events",
         description:
-          "List calendar events in a time range for one mailbox. q searches title, description, location and attendees. expand=true returns recurring events as individual instances; with q, every occurrence of a matching series is returned.",
+          "List a mailbox's calendar events in a range. expand true returns recurring instances; with q, every occurrence of a matching series. An xcal_ calendar_id lists that subscribed calendar's read-only events.",
         inputSchema: listCalendarEventsInputSchema,
         outputSchema: calendarEventsOutputSchema,
         annotations: { readOnlyHint: true, openWorldHint: false },
@@ -6772,7 +6803,7 @@ export function registerTools(
       "shipmail_get_calendar_event",
       {
         title: "Get Calendar Event",
-        description: "Fetch one calendar event by ID for a mailbox.",
+        description: "Fetch a calendar event, including an xevt_ event of a subscribed calendar.",
         inputSchema: getCalendarEventInputSchema,
         outputSchema: calendarEventOutputSchema,
         annotations: { readOnlyHint: true, openWorldHint: false },
@@ -6790,7 +6821,7 @@ export function registerTools(
       {
         title: "Create Calendar Event",
         description:
-          "Create a calendar event on a mailbox's calendar. start is a local date-time; its zone is given by timezone. A repeating event cannot last longer than the time until its next occurrence; end a series with recurrence.until or recurrence.count, not with duration. Reuse operation_key only when retrying the exact same payload.",
+          "Create an event on a mailbox's calendar. start is local time in timezone. A repeating event cannot outlast the gap to its next occurrence.",
         inputSchema: createCalendarEventInputSchema,
         outputSchema: calendarEventMutationOutputSchema,
         annotations: {
@@ -6816,7 +6847,7 @@ export function registerTools(
       {
         title: "Update Calendar Event",
         description:
-          "Update a whole calendar event. An occurrence id from an expanded list is refused; use the series id from a list without expand. Omitted fields are unchanged; send null to clear description, timezone, location, video_url, recurrence, or reminders. A repeating event cannot last longer than the time until its next occurrence. Use expected_revision from a prior read and reuse operation_key only for an exact-payload retry.",
+          "Update a calendar event series. Read-only events and expanded occurrence ids are refused: take the series id from a list without expand. Omitted fields stay; null clears an optional field. A repeating event cannot outlast the gap to its next occurrence.",
         inputSchema: updateCalendarEventInputSchema,
         outputSchema: calendarEventMutationOutputSchema,
         annotations: {
@@ -6840,7 +6871,7 @@ export function registerTools(
       {
         title: "Delete Calendar Event",
         description:
-          "Delete a whole calendar event by ID for a mailbox. An occurrence id from an expanded list is refused; use the series id from a list without expand.",
+          "Delete a calendar event series. Read-only events and expanded occurrence ids are refused: take the series id from a list without expand.",
         inputSchema: deleteCalendarEventInputSchema,
         outputSchema: acknowledgmentOutputSchema,
         annotations: {
@@ -6864,7 +6895,7 @@ export function registerTools(
       {
         title: "Get Calendar Availability",
         description:
-          "Compute open meeting slots for one mailbox from its own calendar. Single-mailbox only; not a cross-user free/busy lookup.",
+          "Open meeting slots for one mailbox, from its calendar and its owner's subscribed calendars. Not a free/busy lookup for others.",
         inputSchema: calendarAvailabilityInputSchema,
         outputSchema: calendarAvailabilityOutputSchema,
         annotations: { readOnlyHint: true, openWorldHint: false },
@@ -6885,7 +6916,7 @@ export function registerTools(
       "shipmail_list_automations",
       {
         title: "List Automations",
-        description: "List assistant automations visible to this API key's mailbox constraints.",
+        description: "List assistant automations within this key's mailbox limits.",
         outputSchema: automationsOutputSchema,
         annotations: { readOnlyHint: true, openWorldHint: false },
       },
@@ -6901,7 +6932,7 @@ export function registerTools(
       "shipmail_get_automation",
       {
         title: "Get Automation",
-        description: "Fetch one assistant automation by ID.",
+        description: "Fetch an assistant automation.",
         inputSchema: automationByIdInputSchema,
         outputSchema: automationOutputSchema,
         annotations: { readOnlyHint: true, openWorldHint: false },
@@ -6919,7 +6950,7 @@ export function registerTools(
       {
         title: "Create Automation",
         description:
-          "Create and activate an assistant automation from an explicit reviewed definition. This persists behavior until paused or disabled.",
+          "Create and activate an assistant automation from a definition the user reviewed. It runs until paused or disabled.",
         inputSchema: createAutomationInputSchema,
         outputSchema: automationOutputSchema,
         annotations: {
@@ -6945,7 +6976,7 @@ export function registerTools(
       {
         title: "Update Automation",
         description:
-          "Change an automation's name, reviewed definition, or status. Definition changes create and activate a new immutable version.",
+          "Change an automation's name, reviewed definition or status. A definition change activates a new version.",
         inputSchema: updateAutomationInputSchema,
         outputSchema: automationOutputSchema,
         annotations: {
@@ -6993,7 +7024,7 @@ export function registerTools(
       {
         title: "Test Automation on a Message",
         description:
-          "Dry-run an automation on one stored inbox message: each condition's result, whether it would run, and the actions it would take. Nothing is changed, queued or sent. Needs messages:read as well as automations:read. A semantic condition calls the classifier only when every other condition matched, and that call counts against the AI budget. Limited to 10 tests a minute per key.",
+          "Dry-run an automation on one stored inbox message. Nothing changes. Needs messages:read too. A semantic condition spends AI budget only when all others matched. 10 tests a minute per key.",
         inputSchema: testAutomationInputSchema,
         outputSchema: automationTestOutputSchema,
         annotations: { readOnlyHint: true, openWorldHint: false },
@@ -7011,8 +7042,8 @@ export function registerTools(
       {
         title: "Get Booking Settings",
         description:
-          "Read the organization's saved booking accent, corners, badge setting and extra embed sites, and what its booking pages apply. A domain with its own theme overrides the organization theme on its pages.",
-        inputSchema: z.object({}).strict(),
+          "Read the organization's booking branding and embed sites, and what its pages apply. A domain theme overrides it on that domain's pages.",
+        inputSchema: strictEmptyInputSchema,
         outputSchema: bookingSettingsOutputSchema,
         annotations: { readOnlyHint: true, openWorldHint: false },
       },
@@ -7029,7 +7060,7 @@ export function registerTools(
       {
         title: "Update Booking Settings",
         description:
-          "Update organization-wide booking branding and embed sites as an Owner or Admin. Without a paid plan or trial, a new theme, new embed sites and hiding the badge are refused; showing the badge is always allowed. All fields save together or not at all.",
+          "Update organization booking branding and embed sites (Owner or Admin). Without a paid plan or trial, a new theme, embed sites and hiding the badge are refused. All fields save or none.",
         inputSchema: updateBookingSettingsInputSchema,
         outputSchema: bookingSettingsOutputSchema,
         annotations: {
@@ -7054,8 +7085,7 @@ export function registerTools(
       "shipmail_list_bookings",
       {
         title: "List Bookings",
-        description:
-          "List bookings and guest answers for permitted calendars, ordered by start time. The from bound is inclusive and the to bound is exclusive.",
+        description: "List bookings with guest answers, by start time.",
         inputSchema: listBookingsInputSchema,
         outputSchema: bookingsOutputSchema,
         annotations: { readOnlyHint: true, openWorldHint: false },
@@ -7070,7 +7100,7 @@ export function registerTools(
       "shipmail_list_booking_pages",
       {
         title: "List Booking Pages",
-        description: "List booking pages in the authenticated organization.",
+        description: "List booking pages.",
         inputSchema: listBookingPagesInputSchema,
         outputSchema: bookingPagesOutputSchema,
         annotations: { readOnlyHint: true, openWorldHint: false },
@@ -7087,7 +7117,7 @@ export function registerTools(
       "shipmail_get_booking_page",
       {
         title: "Get Booking Page",
-        description: "Fetch one booking page by ID.",
+        description: "Fetch a booking page.",
         inputSchema: bookingPageByIdInputSchema,
         outputSchema: bookingPageOutputSchema,
         annotations: { readOnlyHint: true, openWorldHint: false },
@@ -7105,7 +7135,7 @@ export function registerTools(
       {
         title: "Get Booking Page Slots",
         description:
-          "List the open slots a booking page offers, exactly as its public page shows them, as UTC instants. Use this rather than calendar availability to answer which times a booking page offers.",
+          "A booking page's open slots as UTC instants. Use this, not calendar availability, for a booking page.",
         inputSchema: getBookingPageSlotsInputSchema,
         outputSchema: bookingPageSlotsOutputSchema,
         annotations: { readOnlyHint: true, openWorldHint: false },
@@ -7122,8 +7152,7 @@ export function registerTools(
       "shipmail_create_booking_page",
       {
         title: "Create Booking Page",
-        description:
-          "Create a booking page exposing one mailbox's availability. Give weekly_hours (intervals per day, breaks allowed) or availability_days (0=Sunday..6=Saturday) with window_start_minutes and window_end_minutes. duration_options lets visitors pick a length. conferencing_provider is opt-in and must already be connected to the mailbox.",
+        description: "Create a booking page for one mailbox.",
         inputSchema: createBookingPageInputSchema,
         outputSchema: bookingPageOutputSchema,
         annotations: {
@@ -7149,7 +7178,7 @@ export function registerTools(
       {
         title: "Update Booking Page",
         description:
-          "Update a booking page. All fields optional; provide at least one. Set conferencing_provider to null to stop creating meeting links. questions, weekly_hours, date_overrides and duration_options replace the whole list. Set a limit or email field to null to turn it off.",
+          "Update a booking page with at least one field. List fields replace the whole list. null turns off conferencing, a limit or an email field.",
         inputSchema: updateBookingPageInputSchema,
         outputSchema: bookingPageOutputSchema,
         annotations: {
@@ -7174,7 +7203,7 @@ export function registerTools(
       "shipmail_delete_booking_page",
       {
         title: "Delete Booking Page",
-        description: "Delete a booking page by ID.",
+        description: "Delete a booking page.",
         inputSchema: bookingPageByIdInputSchema,
         outputSchema: acknowledgmentOutputSchema,
         annotations: {
@@ -7197,8 +7226,7 @@ export function registerTools(
       "shipmail_list_booking_links",
       {
         title: "List Booking Links",
-        description:
-          "List one-off booking links in the authenticated organization, newest first. Filter by status: open, booked (used all of max_bookings), expired or revoked.",
+        description: "List one-off booking links, newest first.",
         inputSchema: listBookingLinksInputSchema,
         outputSchema: bookingLinksOutputSchema,
         annotations: { readOnlyHint: true, openWorldHint: false },
@@ -7215,8 +7243,7 @@ export function registerTools(
       "shipmail_get_booking_link",
       {
         title: "Get Booking Link",
-        description:
-          "Fetch one one-off booking link by ID, with its public URL, offered times, bookings taken and status.",
+        description: "Fetch a one-off booking link.",
         inputSchema: bookingLinkByIdInputSchema,
         outputSchema: bookingLinkOutputSchema,
         annotations: { readOnlyHint: true, openWorldHint: false },
@@ -7234,7 +7261,7 @@ export function registerTools(
       {
         title: "Create Booking Link",
         description:
-          "Create a one-off booking link for one mailbox. Only create one when the user asked for it. It offers offered_ranges, or the weekly hours of source_page_id. The link stops taking bookings after max_bookings (default 1, null means unlimited) and after expires_at. Share the returned url with the person who should book.",
+          "Create a one-off booking link for one mailbox, only when the user asked. Share the returned url.",
         inputSchema: createBookingLinkInputSchema,
         outputSchema: bookingLinkOutputSchema,
         annotations: {
@@ -7259,8 +7286,7 @@ export function registerTools(
       "shipmail_update_booking_link",
       {
         title: "Update Booking Link",
-        description:
-          "Update a one-off booking link that is not revoked. Fields left out keep their value; provide at least one. The link stops taking bookings after max_bookings (null means unlimited). The url and the bookings already taken stay.",
+        description: "Update a one-off booking link that is not revoked, with at least one field.",
         inputSchema: updateBookingLinkInputSchema,
         outputSchema: bookingLinkOutputSchema,
         annotations: {
@@ -7286,7 +7312,7 @@ export function registerTools(
       {
         title: "Revoke Booking Link",
         description:
-          "Revoke a one-off booking link so it takes no more bookings. Only revoke when the user asked for it. This cannot be undone; the link stays readable with status revoked, and bookings already made are kept.",
+          "Revoke a one-off booking link, only when the user asked. Permanent; existing bookings stay.",
         inputSchema: revokeBookingLinkInputSchema,
         outputSchema: bookingLinkOutputSchema,
         annotations: {

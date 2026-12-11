@@ -1,5 +1,29 @@
 # Changelog
 
+## 0.9.17 (2026-12-11)
+
+
+### Features
+
+* **api:** expose subscribed calendars in the calendar API
+* **flows:** start a flow from one signup page with signup sources
+* **import:** keep fetching new mail from the old account
+* **newsletters, api:** delivery reasons in reports, flow field actions, cleanup for older audiences, member API keys
+* **newsletters:** show issue topics as Atom categories and set them through the API
+* **scheduled:** cancel a scheduled follow-up when the recipient replies first
+
+
+### Bug Fixes
+
+* answer long mailbox deletions before the proxy limit, and remove MCP and JMAP event-loop blocks
+* **mcp:** declare the app domain on the file widgets
+* **mcp:** fit the Full access tool list in the connector directory limit
+* **mcp:** give the file widgets the public origin, not the loopback API origin
+* **mcp:** keep images out of the Claude plugin folder
+* **mcp:** mark writes that change or redirect state as destructive
+* **mcp:** publish with the monorepo zod version and drop dead Smithery links
+* **mcp:** shrink tools/list to fit the Claude connector directory
+
 ## 0.9.16 (2026-12-02)
 
 

@@ -350,11 +350,14 @@ describe("reply draft tools", () => {
     expect(describe("shipmail_get_mailbox_inbox_thread")).toContain("expected_version");
   });
 
-  test("mark delete as destructive and keep every reply draft tool on drafts:write", () => {
+  test("mark updates and delete as destructive and keep every reply draft tool on drafts:write", () => {
     expect(getMcpCapability("shipmail_delete_inbox_reply_draft")?.annotations.destructiveHint).toBe(
       true,
     );
     expect(getMcpCapability("shipmail_update_inbox_reply_draft")?.annotations.destructiveHint).toBe(
+      true,
+    );
+    expect(getMcpCapability("shipmail_create_inbox_reply_draft")?.annotations.destructiveHint).toBe(
       false,
     );
     const allowed = getAllowedMcpToolNames(["drafts:write"], "stdio");

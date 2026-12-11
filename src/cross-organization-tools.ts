@@ -6,7 +6,7 @@ import { type ShipmailClient, ShipmailError } from "shipmail";
 import { z } from "zod/v4";
 
 import { getMcpCapability } from "./capabilities.js";
-import { openOutputSchema } from "./output-schema.js";
+import { publishedInputSchema } from "./published-schema.js";
 import { jsonResult } from "./result.js";
 import { sanitizeString } from "./sanitize.js";
 import {
@@ -67,7 +67,31 @@ const organizationErrorSchema = z.object({
   retryable: z.boolean(),
 });
 
-function crossOrganizationListOutputSchema(itemSchema: z.ZodType) {
+// The hosted server registers these tools on every request. Building the schemas once per item
+// schema lets Zod compile each schema once.
+type CrossOrganizationListSchemas = {
+  readonly output: ReturnType<typeof buildCrossOrganizationListOutputSchema>;
+  readonly page: ReturnType<typeof buildCrossOrganizationPageSchema>;
+};
+
+const crossOrganizationSchemas = new WeakMap<z.ZodType, CrossOrganizationListSchemas>();
+
+function crossOrganizationListSchemas(itemSchema: z.ZodType): CrossOrganizationListSchemas {
+  const cached = crossOrganizationSchemas.get(itemSchema);
+  if (cached) return cached;
+  const schemas = {
+    output: buildCrossOrganizationListOutputSchema(itemSchema),
+    page: buildCrossOrganizationPageSchema(itemSchema),
+  };
+  crossOrganizationSchemas.set(itemSchema, schemas);
+  return schemas;
+}
+
+function buildCrossOrganizationPageSchema(itemSchema: z.ZodType) {
+  return z.object({ data: z.array(itemSchema), pagination: paginationSchema });
+}
+
+function buildCrossOrganizationListOutputSchema(itemSchema: z.ZodType) {
   return z.object({
     organizations: z.array(
       z.discriminatedUnion("status", [
@@ -309,11 +333,7 @@ async function listOneOrganization(
       limit: args.limit,
       ...(cursor ? { cursor } : {}),
     });
-    const pageSchema = z.object({
-      data: z.array(behavior.itemSchema),
-      pagination: paginationSchema,
-    });
-    const page = pageSchema.safeParse(raw);
+    const page = crossOrganizationListSchemas(behavior.itemSchema).page.safeParse(raw);
     if (!page.success) {
       const issues = page.error.issues
         .slice(0, 5)
@@ -381,16 +401,13 @@ export function registerCrossOrganizationTools(
         `Cross-organization MCP tool ${behavior.toolName} must map to an audited read capability.`,
       );
     }
-    const outputSchema = crossOrganizationListOutputSchema(behavior.itemSchema);
+    const outputSchema = crossOrganizationListSchemas(behavior.itemSchema).output;
     server.registerTool(
       behavior.toolName,
       {
         title: behavior.title,
         description: behavior.description,
-        inputSchema: crossOrganizationListInputSchema,
-        // Opened for the same reason as every other tool's: a client holding an older schema must
-        // not reject a response that carries a field added after it cached the schema.
-        outputSchema: openOutputSchema(outputSchema),
+        inputSchema: publishedInputSchema(crossOrganizationListInputSchema),
         annotations: {
           ...baseCapability.annotations,
           readOnlyHint: true,

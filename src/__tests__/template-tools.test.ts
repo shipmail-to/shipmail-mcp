@@ -78,10 +78,10 @@ async function callTool(name: string, args: Record<string, unknown>, response: u
 }
 
 describe("template capabilities", () => {
-  test("preview is a read, delete is destructive, and all sit in the templates group", () => {
+  test("preview is a read, publish and delete are destructive, and all sit in the templates group", () => {
     expect(getMcpCapability("shipmail_preview_template")?.effect).toBe("read");
     expect(getMcpCapability("shipmail_delete_template")?.effect).toBe("destructive");
-    expect(getMcpCapability("shipmail_publish_template")?.effect).toBe("local_write");
+    expect(getMcpCapability("shipmail_publish_template")?.effect).toBe("destructive");
     expect(getMcpCapability("shipmail_restore_template_version")?.permissionGroup).toBe(
       "templates",
     );

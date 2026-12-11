@@ -45,7 +45,7 @@ const eventsArg = z
         .map((p) => p.trim())
         .filter((p) => p.length > 0);
       if (parts.length === 0) return false;
-      return parts.every((p) => (WEBHOOK_EVENT_TYPES as readonly string[]).includes(p));
+      return parts.every((p) => WEBHOOK_EVENT_TYPES.some((type) => type === p));
     },
     {
       message:

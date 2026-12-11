@@ -138,6 +138,7 @@ const operationSchema = z
   .object({
     operationId: z.string().optional(),
     "x-scope": z.string().optional(),
+    "x-alternative-scopes": z.array(z.string()).optional(),
     "x-conditional-scopes": z.record(z.string(), z.array(z.string())).optional(),
   })
   .passthrough();
@@ -649,6 +650,32 @@ describe("OpenAPI, capability registry, and MCP registration", () => {
     }
   });
 
+  test("newsletter flow step variants match OpenAPI", () => {
+    const schema = z.object({
+      oneOf: z.array(
+        z.object({
+          properties: z.looseObject({ kind: z.object({ const: z.string() }) }),
+          required: z.array(z.string()),
+        }),
+      ),
+    });
+    const steps = schema.parse(readOpenApiDocument().components.schemas.NewsletterFlowStep);
+    const variants = newsletterFlowGraphSchema.shape.steps.valueType.options;
+    expect(steps.oneOf.map(({ properties }) => properties.kind.const).sort()).toEqual(
+      variants.map((variant) => variant.shape.kind.value).sort(),
+    );
+    for (const variant of variants) {
+      const match = steps.oneOf.find(
+        ({ properties }) => properties.kind.const === variant.shape.kind.value,
+      );
+      expect(match).toBeDefined();
+      if (!match) continue;
+      expect(recordKeys(match.properties).sort()).toEqual(variant.keyof().options.sort());
+      if (variant.shape.kind.value === "set_field")
+        expect(match.required).toEqual(["kind", "key", "value", "next"]);
+    }
+  });
+
   test("member roles and mailbox access match OpenAPI", () => {
     const member = memberOpenApiSchema.parse(readOpenApiDocument().components.schemas.Member);
     expect(member.properties.role.enum).toEqual(memberSchema.shape.role.options);
@@ -691,6 +718,25 @@ describe("OpenAPI, capability registry, and MCP registration", () => {
         expect(knownScopes.has(capability.requiredScope)).toBe(true);
         expect(operations.get(capability.operationId)).toBe(capability.requiredScope);
       }
+    }
+  });
+
+  test("newsletter draft scope alternatives match OpenAPI", () => {
+    const { paths } = readOpenApiDocument();
+    const draftOperations = new Set<string>();
+    for (const item of Object.values(paths)) {
+      for (const operation of Object.values(item)) {
+        if (Array.isArray(operation) || !operation.operationId) continue;
+        if (operation["x-alternative-scopes"]?.includes("newsletters:draft")) {
+          draftOperations.add(operation.operationId);
+        }
+      }
+    }
+    expect(draftOperations.size).toBe(8);
+    for (const capability of MCP_CAPABILITIES) {
+      expect(capability.alternativeScopes.includes("newsletters:draft")).toBe(
+        draftOperations.has(capability.operationId),
+      );
     }
   });
 
@@ -840,7 +886,9 @@ describe("the scheduled message contract", () => {
 
   test("status is optional, as in the SDK and the MCP schema", () => {
     const scheduled = doc.components.schemas.ScheduledMessage;
-    expect(scheduled.properties.status.enum).toEqual(["scheduled", "settling"]);
+    expect(scheduled.properties.status.enum).toEqual(["scheduled", "settling", "cancelled"]);
+    expect(scheduled.required).toContain("cancel_if_replied");
+    expect(scheduled.required).toContain("cancel_reason");
     expect(scheduled.required).not.toContain("status");
   });
 

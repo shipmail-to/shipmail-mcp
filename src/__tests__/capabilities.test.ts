@@ -121,8 +121,40 @@ describe("MCP transport capability derivation", () => {
     ).toMatchObject({
       requiredScope: "messages:review",
       permissionGroup: "security_review",
-      effect: "local_write",
+      effect: "destructive",
+      annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: true },
     });
+  });
+
+  test("never publishes a write that changes, redirects or weakens existing state as harmless", () => {
+    // Some clients skip their confirmation when destructiveHint and openWorldHint are both false.
+    const hints = (toolName: string) => {
+      const capability = MCP_CAPABILITIES.find((entry) => entry.toolName === toolName);
+      return (
+        capability && [capability.annotations.destructiveHint, capability.annotations.openWorldHint]
+      );
+    };
+    const expected: ReadonlyArray<readonly [string, boolean, boolean]> = [
+      ["shipmail_update_mailbox", true, false],
+      ["shipmail_update_transactional_sender", true, false],
+      ["shipmail_update_mailbox_delivery_routing", true, false],
+      ["shipmail_reset_mailbox_password", true, false],
+      ["shipmail_suspend_mailbox", true, false],
+      ["shipmail_grant_member_mailbox_access", true, false],
+      ["shipmail_create_mailbox_rule", true, true],
+      ["shipmail_set_auto_reply", true, true],
+      ["shipmail_resume_newsletter", true, true],
+      ["shipmail_add_subscriber", true, true],
+      ["shipmail_create_booking_page", false, true],
+      ["shipmail_create_mailbox_folder", false, false],
+      ["shipmail_create_audience_segment", false, false],
+    ];
+    for (const [toolName, destructive, openWorld] of expected) {
+      expect({ toolName, hints: hints(toolName) }).toEqual({
+        toolName,
+        hints: [destructive, openWorld],
+      });
+    }
   });
 
   test("derives hosted OAuth permission groups from the hosted tool catalog", () => {

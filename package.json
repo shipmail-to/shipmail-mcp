@@ -1,6 +1,6 @@
 {
   "name": "shipmail-mcp",
-  "version": "0.9.16",
+  "version": "0.9.17",
   "mcpName": "io.github.shipmail-to/shipmail-mcp",
   "description": "Official Model Context Protocol (MCP) server for Shipmail. Modern email for your business. Inboxes, calendars, newsletters, bookings and an AI assistant, plus transactional email and an API for your agents.",
   "type": "module",
@@ -69,13 +69,14 @@
   },
   "dependencies": {
     "@modelcontextprotocol/server": "2.3.0",
-    "shipmail": "0.6.14",
-    "zod": "4.4.3"
+    "shipmail": "0.6.15",
+    "zod": "4.6.7"
   },
   "devDependencies": {
     "@types/bun": "latest",
     "@anthropic-ai/mcpb": "^2.1.2",
     "@modelcontextprotocol/client": "2.3.0",
+    "ajv": "^8.20.0",
     "tsup": "^8.4.0",
     "tsx": "^4.19.0",
     "typescript": "^5.8.3"
