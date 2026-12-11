@@ -147,6 +147,8 @@ jobs:
             echo "::notice title=Release exists::v${version} already has a GitHub release."
             exit 0
           fi
+          # npm publish runs prepack, whose tsup build cleans dist and deletes the MCPB built above.
+          bun run build:mcpb
           awk -v heading="## ${version} " 'index($0, heading) == 1 { found = 1; next } found && /^## / { exit } found' \
             CHANGELOG.md > release-notes.md
           gh release create "v${version}" dist/shipmail-mcp.mcpb \
