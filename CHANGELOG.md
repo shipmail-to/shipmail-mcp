@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.9.18 (2026-12-11)
+
+
+### Features
+
+* **billing:** sell newsletter send tiers alone or beside a mailbox plan
+
+
+### Bug Fixes
+
+* **mcp:** declare ajv for the public package tests
+* **mcp:** keep Codex agent metadata and links out of the Claude plugin
+
 ## 0.9.17 (2026-12-11)
 
 

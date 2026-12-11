@@ -144,11 +144,13 @@ describe("event queue tools", () => {
   test("capabilities use the webhook scopes and mark deletion as destructive", () => {
     expect(getMcpCapability("shipmail_list_event_queue_events")).toMatchObject({
       requiredScope: "webhooks:read",
-      permissionGroup: "webhooks",
+      permissionGroup: "webhooks_read",
+      alternativePermissionGroups: ["webhooks"],
       effect: "read",
     });
     expect(getMcpCapability("shipmail_create_event_queue")).toMatchObject({
       requiredScope: "webhooks:write",
+      permissionGroup: "webhooks",
       effect: "local_write",
       duration: "persistent",
     });

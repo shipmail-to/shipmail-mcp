@@ -20,6 +20,7 @@ export const MCP_PERMISSION_GROUP_NAMES = [
   "members",
   "team_admin",
   "organization_settings",
+  "webhooks_read",
   "webhooks",
   "credentials",
   "mailbox_export",
@@ -184,6 +185,13 @@ export const MCP_PERMISSION_GROUPS = [
       "Read the default timezone and AI settings, and change the timezone and whether AI models are on.",
     scopes: ["organization:read", "organization:write"],
     persistent: true,
+  },
+  {
+    name: "webhooks_read",
+    label: "Read webhooks",
+    description: "Read webhook destinations, deliveries and event queues.",
+    scopes: ["webhooks:read"],
+    persistent: false,
   },
   {
     name: "webhooks",
@@ -852,7 +860,8 @@ function permissionGroupFor(
   if (requiredScope.startsWith("members:")) return "members";
   if (requiredScope.startsWith("organization:")) return "organization_settings";
   if (requiredScope.startsWith("booking_settings:")) return "booking_appearance";
-  if (requiredScope.startsWith("webhooks:")) return "webhooks";
+  if (requiredScope === "webhooks:write") return "webhooks";
+  if (requiredScope.startsWith("webhooks:")) return "webhooks_read";
   if (requiredScope.startsWith("newsletters:")) return "newsletters";
   if (requiredScope.startsWith("audiences:")) return "audiences";
   if (requiredScope.startsWith("customers:")) return "customers";
@@ -1001,7 +1010,10 @@ function defineCapability(row: (typeof CAPABILITY_ROWS)[number]): McpCapability 
       ? { conditionalScope: { scope: "audiences:write", when: fieldScopeCondition } }
       : {}),
     alternativeScopes: ALTERNATIVE_SCOPES[toolName] ?? [],
-    alternativePermissionGroups: ALTERNATIVE_PERMISSION_GROUPS[toolName] ?? [],
+    // A connection granted Webhooks before Read webhooks existed keeps its read tools.
+    alternativePermissionGroups:
+      ALTERNATIVE_PERMISSION_GROUPS[toolName] ??
+      (permissionGroup === "webhooks_read" ? ["webhooks"] : []),
     permissionGroup,
     allowedRoles: MEMBER_GROUPS.has(permissionGroup) ? ["owner", "member"] : ["owner"],
     effect,

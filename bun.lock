@@ -6,7 +6,7 @@
       "name": "shipmail-mcp",
       "dependencies": {
         "@modelcontextprotocol/server": "2.3.0",
-        "shipmail": "0.6.15",
+        "shipmail": "0.6.16",
         "zod": "4.6.7",
       },
       "devDependencies": {
@@ -315,7 +315,7 @@
 
     "shebang-regex": ["shebang-regex@3.0.0", "", {}, "sha512-7++dFhtcx3353uBaq8DDR4NuxBetBzC7ZQOhmTQInHEd6bSrXdiEyzCvG07Z44UYdLShWUyXt5M/yhz8ekcb1A=="],
 
-    "shipmail": ["shipmail@0.6.15", "", {}, "sha512-SfumxRovbN3mcmJuKIStzumkC2ddzte1Q487K1s2qw6H9JD2xZja1expnbSQKXTyqYGWv3nzSxssU9A9P7GcRQ=="],
+    "shipmail": ["shipmail@0.6.16", "", {}, "sha512-umEQpgbD3Tds5PtAfrzeP59luURUz29Hy/cPDvj120IOqnEio2yWzk8BbQmhyCdFhQwcqbn87p72v9hLKNFRuQ=="],
 
     "signal-exit": ["signal-exit@4.1.0", "", {}, "sha512-bzyZ1e88w9O1iNJbKnOlvYTrWPDl46O1bG0D3XInv+9tkPrxrN8jUUTiFlDkkmKWgn1M6CfIA13SuGqOa9Korw=="],
 

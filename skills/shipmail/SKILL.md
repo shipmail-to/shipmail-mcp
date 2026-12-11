@@ -7,7 +7,7 @@ description: Modern email for your business. Inboxes, calendars, newsletters, bo
 
 ## Overview
 
-Use Shipmail's hosted MCP server at `https://shipmail.to/api/mcp`. Prefer the narrowest OAuth connection profile that can complete the task. Start with read-and-draft access; request send or administration scopes only when the user asks for those actions.
+Use Shipmail's hosted MCP server, which this plugin configures. Prefer the narrowest OAuth connection profile that can complete the task. Start with read-and-draft access; request send or administration scopes only when the user asks for those actions.
 
 ## Safety rules
 
@@ -72,4 +72,4 @@ If the client asks the user to connect Shipmail:
 - Recommend the interactive mail assistant profile only when the user wants the agent to send approved messages.
 - Use custom scopes for administration, newsletters, or credential management.
 
-For full tool and authentication documentation, use `https://shipmail.to/docs/mcp`.
+For full tool and authentication documentation, read the MCP page of the Shipmail docs.

@@ -281,7 +281,7 @@ export const organizationAccessSchema = z.object({
     name: z.string(),
     default_timezone: z.string().nullable(),
   }),
-  plan: z.enum(["free", "solo", "pro", "team", "scale"]),
+  plan: z.enum(["free", "solo", "pro", "team", "scale", "newsletter"]),
   has_access: z.boolean(),
   trial: z.object({
     active: z.boolean(),
