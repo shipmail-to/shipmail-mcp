@@ -74,7 +74,8 @@ export const MCP_PERMISSION_GROUPS = [
   {
     name: "automations",
     label: "Automations",
-    description: "Read and manage persistent assistant automations.",
+    description:
+      "Read and manage persistent assistant automations. One that replies or organizes mail also needs Send mail, Create drafts or Organize mail.",
     scopes: ["automations:read", "automations:write"],
     persistent: true,
   },
@@ -252,14 +253,16 @@ export const MCP_PERMISSION_GROUPS = [
   {
     name: "suppressions",
     label: "Suppressions",
-    description: "Read and remove suppressed recipient addresses.",
+    description:
+      "Add, check, list, and remove suppressed addresses. With a mailbox limit, only add one and check one address.",
     scopes: ["suppressions:read", "suppressions:write"],
     persistent: false,
   },
   {
     name: "templates",
     label: "Email templates",
-    description: "Read, render, and manage transactional email templates.",
+    description:
+      "Read, render, and manage transactional email templates. With a mailbox limit, only read and render them.",
     scopes: ["templates:read", "templates:write"],
     persistent: false,
   },

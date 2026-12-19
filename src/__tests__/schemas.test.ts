@@ -1442,6 +1442,14 @@ describe("newsletter schemas", () => {
         url: "https://cdn.example.com/hero.png",
         alt: "Hero",
         align: "right",
+        width_percent: 50,
+        crop: {
+          original_url: "https://cdn.example.com/original.png",
+          x: 0.1,
+          y: 0,
+          width: 0.9,
+          height: 1,
+        },
       },
       {
         type: "columns",
@@ -1465,7 +1473,18 @@ describe("newsletter schemas", () => {
       type: "paragraph",
       body: '<p>Read the <a href="https://example.com/launch">launch notes</a>.</p>',
     });
-    expect(out.blocks?.[4]).toMatchObject({ type: "image", align: "right" });
+    expect(out.blocks?.[4]).toEqual(blocks[4]);
+    for (const invalid of [
+      { width_percent: 9 },
+      { width_percent: 50.5 },
+      { width_percent: 101 },
+      { crop: { ...blocks[4].crop, x: 0.5 } },
+    ]) {
+      expect(
+        createNewsletterInputSchema.safeParse({ ...out, blocks: [{ ...blocks[4], ...invalid }] })
+          .success,
+      ).toBe(false);
+    }
     expect(out.blocks?.[5]).toMatchObject({
       type: "columns",
       left: { image_fit: "contain" },
@@ -1483,6 +1502,261 @@ describe("newsletter schemas", () => {
         })),
       }),
     ).toThrow();
+  });
+
+  test("link cards validate URLs, layout and text limits and preserve visibility", () => {
+    const card = { type: "link_card", url: "http://example.com/story" } as const;
+    const parse = (block: unknown) =>
+      updateNewsletterInputSchema.safeParse({ id: "nws_123", blocks: [block] });
+    expect(parse(card).success).toBe(true);
+    const full = {
+      ...card,
+      title: "a".repeat(160),
+      description: "b".repeat(360),
+      image_url: "https://example.com/story.jpg",
+      alt: "c".repeat(300),
+      layout: "compact",
+      visibility: { channel: "web" },
+    } as const;
+    expect(parse(full).data?.blocks).toEqual([full]);
+    expect(
+      parse({ ...card, title: null, description: null, image_url: null, alt: null }).success,
+    ).toBe(true);
+    for (const invalid of [
+      { url: undefined },
+      { url: "/relative" },
+      { url: "mailto:reader@example.com" },
+      { url: card.url + "a".repeat(2048) },
+      { image_url: "http://example.com/story.jpg" },
+      { image_url: full.image_url + "a".repeat(2048) },
+      { title: full.title + "a" },
+      { description: full.description + "b" },
+      { alt: full.alt + "c" },
+      { layout: "wide" },
+    ]) {
+      expect(parse({ ...card, ...invalid }).success).toBe(false);
+    }
+  });
+
+  test("tables trim text and validate each row against the headers", () => {
+    const parse = (block: unknown) =>
+      updateNewsletterInputSchema.safeParse({ id: "nws_123", blocks: [block] });
+    const table = { type: "table", headers: ["Item", "Price"], rows: [["Cup", ""]] } as const;
+    expect(parse(table).data?.blocks).toEqual([table]);
+    const full = {
+      ...table,
+      headers: ["h".repeat(80), "Price", "Stock", "Notes"],
+      rows: Array(12).fill(["", "x".repeat(300), "", ""]),
+      caption: "c".repeat(120),
+      align: ["left", "center", "right", "left"],
+      row_headers: false,
+      mobile: "grid",
+      visibility: { channel: "web" },
+    } as const;
+    expect(
+      parse({
+        ...full,
+        headers: full.headers.map((value) => " " + value),
+        rows: Array(12).fill([" ", "x".repeat(300) + " ", "", ""]),
+        caption: full.caption + " ",
+      }).data?.blocks,
+    ).toEqual([full]);
+    expect(newsletterSchema.shape.blocks.parse([full])).toEqual([full]);
+    expect(parse({ ...table, caption: null, mobile: "stack" }).success).toBe(true);
+    for (const invalid of [
+      { headers: ["A"], rows: [["a"]] },
+      { headers: Array(5).fill("A"), rows: [Array(5).fill("a")] },
+      { headers: ["A", " "] },
+      { headers: ["A", "h".repeat(81)] },
+      { rows: [] },
+      { rows: Array(13).fill(["a", "b"]) },
+      {
+        rows: [
+          ["a", "b"],
+          ["a", "b", "c"],
+        ],
+      },
+      { rows: [["a", "x".repeat(301)]] },
+      { rows: [[" ", "b"]] },
+      { rows: [["", "b"]], row_headers: true },
+      { rows: [[" ", ""]], row_headers: false },
+      { align: ["left", "right", "center"] },
+      { align: ["left", "justify"] },
+      { caption: "c".repeat(121) },
+      { row_headers: null },
+      { mobile: "scroll" },
+    ]) {
+      expect(parse({ ...table, ...invalid }).success).toBe(false);
+    }
+  });
+
+  test("tables of contents preserve optional settings and trim titles", () => {
+    const parse = (block: unknown) =>
+      updateNewsletterInputSchema.safeParse({ id: "nws_123", blocks: [block] });
+    const toc = { type: "table_of_contents" } as const;
+    expect(parse(toc).data?.blocks).toEqual([toc]);
+    const full = {
+      ...toc,
+      title: "t".repeat(80),
+      depth: 3,
+      numbered: false,
+      linked: false,
+      visibility: { channel: "email" },
+    } as const;
+    expect(parse({ ...full, title: " " + full.title }).data?.blocks).toEqual([full]);
+    expect(newsletterSchema.shape.blocks.parse([full])).toEqual([full]);
+    for (const title of [null, "", " "]) {
+      expect(parse({ ...toc, title, depth: 2 }).success).toBe(true);
+    }
+    for (const invalid of [
+      { depth: 1 },
+      { depth: 4 },
+      { title: full.title + "t" },
+      { linked: null },
+      { numbered: 1 },
+    ]) {
+      expect(parse({ ...toc, ...invalid }).success).toBe(false);
+    }
+  });
+
+  test("products trim fields, require a current price for discounts and preserve visibility", () => {
+    const parse = (block: unknown) =>
+      updateNewsletterInputSchema.safeParse({ id: "nws_123", blocks: [block] });
+    const product = {
+      type: "product",
+      image_url: "https://example.com/cup.jpg",
+      alt: "a".repeat(300),
+      name: "n".repeat(100),
+      label: "l".repeat(60),
+      url: "https://example.com/shop/cup",
+    } as const;
+    expect(parse(product).data?.blocks).toEqual([product]);
+    const full = {
+      ...product,
+      description: "d".repeat(300),
+      price: "p".repeat(40),
+      original_price: "o".repeat(40),
+      image_position: "above",
+      visibility: { channel: "email", segment_id: "nwsseg_123", segment_rule: "in" },
+    } as const;
+    const padded = {
+      ...full,
+      alt: ` ${full.alt} `,
+      name: ` ${full.name} `,
+      label: ` ${full.label} `,
+      description: ` ${full.description} `,
+      price: ` ${full.price} `,
+      original_price: ` ${full.original_price} `,
+    };
+    expect(parse(padded).data?.blocks).toEqual([full]);
+    expect(newsletterSchema.shape.blocks.parse([full])).toEqual([full]);
+    expect(
+      parse({ ...product, description: null, price: null, original_price: null }).success,
+    ).toBe(true);
+    for (const invalid of [
+      { image_url: undefined },
+      { image_url: "http://example.com/cup.jpg" },
+      { alt: " " },
+      { alt: product.alt + "a" },
+      { name: " " },
+      { name: product.name + "n" },
+      { label: " " },
+      { label: product.label + "l" },
+      { url: undefined },
+      { url: "http://example.com" },
+      { url: "https:example.com" },
+      { url: "https://user@example.com" },
+      { description: full.description + "d" },
+      { price: 10 },
+      { price: full.price + "p" },
+      { price: "$10", original_price: full.original_price + "o" },
+      { original_price: "$12" },
+      { price: " ", original_price: "$12" },
+      { image_position: "right" },
+    ]) {
+      expect(parse({ ...product, ...invalid }).success).toBe(false);
+    }
+  });
+
+  test("galleries validate every image and accept only numeric column settings", () => {
+    const parse = (block: unknown) =>
+      updateNewsletterInputSchema.safeParse({ id: "nws_123", blocks: [block] });
+    const image = { image_url: "https://example.com/cup.jpg", alt: "a".repeat(300) };
+    const gallery = {
+      type: "gallery",
+      images: [image, { ...image, url: null, caption: null }],
+    } as const;
+    expect(parse(gallery).data?.blocks).toEqual([gallery]);
+    const photo = { ...image, caption: "c".repeat(120), url: "https://example.com/cup" };
+    const full = {
+      type: "gallery",
+      images: [photo, image, image, image, image, image],
+      columns: 2,
+      mobile_columns: 2,
+      visibility: { channel: "web" },
+    } as const;
+    const padded = { ...photo, alt: ` ${photo.alt} `, caption: ` ${photo.caption} ` };
+    expect(parse({ ...full, images: [padded, ...full.images.slice(1)] }).data?.blocks).toEqual([
+      full,
+    ]);
+    expect(newsletterSchema.shape.blocks.parse([full])).toEqual([full]);
+    for (const invalid of [
+      { images: [image] },
+      { images: [...full.images, image] },
+      { columns: 1 },
+      { columns: "3" },
+      { mobile_columns: 3 },
+      { mobile_columns: "1" },
+    ]) {
+      expect(parse({ ...gallery, ...invalid }).success).toBe(false);
+    }
+    for (const invalid of [
+      { image_url: "http://example.com/cup.jpg" },
+      { alt: " " },
+      { alt: image.alt + "a" },
+      { caption: photo.caption + "c" },
+      { url: "http://example.com" },
+      { url: "https://user:pass@example.com" },
+    ]) {
+      expect(parse({ ...gallery, images: [image, { ...image, ...invalid }] }).success).toBe(false);
+    }
+  });
+
+  test("polls trim before validation and preserve settings and visibility", () => {
+    const poll = { type: "poll", question: "Next topic?", answers: ["API", "Email"] } as const;
+    const parse = (block: unknown) =>
+      updateNewsletterInputSchema.safeParse({ id: "nws_123", blocks: [block] });
+    expect(parse(poll).data?.blocks).toEqual([poll]);
+    const full = {
+      ...poll,
+      question: "a".repeat(160),
+      answers: ["b".repeat(80), "API", "Email", "Domains", "Calendar", "Feeds"],
+      allow_comments: false,
+      show_results: false,
+      visibility: { channel: "email", segment_id: "nwsseg_123", segment_rule: "in" },
+    } as const;
+    const padded = {
+      ...full,
+      question: ` ${full.question} `,
+      answers: full.answers.map((answer) => ` ${answer} `),
+    };
+    expect(parse(padded).data?.blocks).toEqual([full]);
+    expect(newsletterSchema.shape.blocks.parse([full])).toEqual([full]);
+    for (const invalid of [
+      { question: undefined },
+      { question: " " },
+      { question: "a".repeat(161) },
+      { answers: undefined },
+      { answers: ["Only"] },
+      { answers: [...full.answers, "More"] },
+      { answers: ["API", " aPi "] },
+      { answers: ["API", " "] },
+      { answers: ["API", "b".repeat(81)] },
+      { allow_comments: null },
+      { show_results: "false" },
+    ]) {
+      expect(parse({ ...poll, ...invalid }).success).toBe(false);
+    }
   });
 
   test("blocks accept a visibility for a channel or a segment", () => {
@@ -2108,6 +2382,36 @@ describe("updateInboxThreadAttentionInputSchema", () => {
       updateInboxThreadAttentionInputSchema.safeParse({
         ...base,
         done: true,
+        expected_version: 2,
+        assigned_member_id: "mem_1",
+      }).success,
+    ).toBe(false);
+    expect(
+      updateInboxThreadAttentionInputSchema.safeParse({
+        ...base,
+        track_reply: true,
+        follow_up_at: "2027-01-15T09:00:00Z",
+        expected_version: 2,
+      }).success,
+    ).toBe(true);
+    expect(
+      updateInboxThreadAttentionInputSchema.safeParse({
+        ...base,
+        track_reply: true,
+      }).success,
+    ).toBe(false);
+    expect(
+      updateInboxThreadAttentionInputSchema.safeParse({
+        ...base,
+        done: true,
+        track_reply: true,
+        expected_version: 2,
+      }).success,
+    ).toBe(false);
+    expect(
+      updateInboxThreadAttentionInputSchema.safeParse({
+        ...base,
+        track_reply: true,
         expected_version: 2,
         assigned_member_id: "mem_1",
       }).success,

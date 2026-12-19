@@ -155,6 +155,23 @@ describe("shipmail_list_suppressions", () => {
   });
 });
 
+describe("shipmail_list_suppressions with an exact address", () => {
+  test("passes the normalized address as the email filter", async () => {
+    const { result, requests } = await callTool(
+      "shipmail_list_suppressions",
+      { email: " Person@Example.com ", limit: 10 },
+      () =>
+        Response.json({
+          data: [SUPPRESSION],
+          pagination: { next_cursor: null, has_more: false, limit: 10 },
+        }),
+    );
+    expect(result.isError).toBeFalsy();
+    expect(new URLSearchParams(requests[0]?.search).get("email")).toBe("person@example.com");
+    expect(listSuppressionsInputSchema.safeParse({ email: "not-an-email" }).success).toBe(false);
+  });
+});
+
 describe("shipmail_remove_suppression", () => {
   test("reports a plain removal", async () => {
     const { result, requests } = await callTool(

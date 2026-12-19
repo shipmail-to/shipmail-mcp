@@ -116,6 +116,8 @@ const INTENTIONALLY_EXCLUDED: Readonly<Record<string, string>> = {
     "Capability discovery describes the MCP catalog and cannot itself be an MCP business tool.",
   registerDomain:
     "Domain registration charges a saved payment method and requires explicit pricing, contact, and legal confirmation.",
+  readMailboxInboxAttachmentText:
+    "shipmail_read_mailbox_inbox_attachment reads PDF and Office text through this endpoint and uses downloadMailboxInboxAttachment for the original file.",
   stageMailboxAttachment:
     "Raw binary staging is exposed through SDKs and host components; JSON MCP calls consume only the resulting staged ID.",
   consumeStagedAttachmentUpload:

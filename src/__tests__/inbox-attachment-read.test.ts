@@ -54,7 +54,7 @@ async function connect(server: McpServer, client: Client): Promise<void> {
   await Promise.all([server.connect(serverTransport), client.connect(clientTransport)]);
 }
 
-function inboxMessage(contentType = "application/pdf", attachmentSize = 4, name = "invoice.pdf") {
+function inboxMessage(contentType = "image/png", attachmentSize = 4, name = "photo.png") {
   return {
     object: "inbox_message_full",
     id: "eml_123",
@@ -121,7 +121,7 @@ describe("read inbox attachment", () => {
 
       expect(url.pathname).toBe("/api/v1/mailboxes/mbx_123/inbox/attachments");
       expect(url.searchParams.get("blob_id")).toBe("blob/123");
-      expect(url.searchParams.get("name")).toBe("invoice.pdf");
+      expect(url.searchParams.get("name")).toBe("photo.png");
       return new Response(new Uint8Array([1, 2, 3, 4]));
     });
     await connect(server, client);
@@ -139,8 +139,8 @@ describe("read inbox attachment", () => {
         message_id: "eml_123",
         part_id: "part_1",
         blob_id: "blob/123",
-        name: "invoice.pdf",
-        content_type: "application/pdf",
+        name: "photo.png",
+        content_type: "image/png",
         size: 4,
       },
     });
@@ -149,7 +149,7 @@ describe("read inbox attachment", () => {
     if (embedded?.type !== "resource") throw new Error("Expected embedded attachment resource.");
     expect(embedded.resource).toEqual({
       uri: "shipmail://mailboxes/mbx_123/inbox/messages/eml_123/attachments/part_1",
-      mimeType: "application/pdf",
+      mimeType: "image/png",
       blob: "AQIDBA==",
     });
     expect(requestNumber).toBe(2);
@@ -345,6 +345,141 @@ describe("read inbox attachment", () => {
     expect(structured).toMatchObject({ attachment: { text: "hello" } });
   });
 
+  describe("PDF and Office files", () => {
+    const attachmentText = {
+      object: "inbox_attachment_text",
+      mailbox_id: "mbx_123",
+      message_id: "eml_123",
+      blob_id: "blob/123",
+      format: "pdf",
+      text: "Invoice 2026-114\nTotal due: 1,250.00 EUR",
+      truncated: false,
+    };
+
+    async function readAttachment(
+      message: ReturnType<typeof inboxMessage>,
+      respond: (url: URL) => Response,
+    ) {
+      const paths: string[] = [];
+      const { server, client } = createPair(async (input) => {
+        const url = new URL(String(input));
+        paths.push(url.pathname.replace("/api/v1/mailboxes/mbx_123/inbox/", ""));
+        return paths.length === 1 ? Response.json(message) : respond(url);
+      });
+      await connect(server, client);
+      const result = await client.callTool({
+        name: "shipmail_read_mailbox_inbox_attachment",
+        arguments: { id: "mbx_123", message_id: "eml_123", part_id: "part_1" },
+      });
+      await Promise.all([client.close(), server.close()]);
+      return { result, paths };
+    }
+
+    test("returns the text of a PDF above the 3 MB file limit, without downloading it", async () => {
+      const size = 5 * 1024 * 1024;
+      const { result, paths } = await readAttachment(
+        inboxMessage("application/pdf", size, "invoice.pdf"),
+        (url) => {
+          expect(url.searchParams.get("blob_id")).toBe("blob/123");
+          expect(url.searchParams.get("message_id")).toBe("eml_123");
+          return Response.json(attachmentText);
+        },
+      );
+
+      expect(result.isError).toBeFalsy();
+      expect(paths).toEqual(["messages/eml_123", "attachments/text"]);
+      expect(result.structuredContent).toEqual({
+        attachment: {
+          object: "inbox_attachment_content",
+          mailbox_id: "mbx_123",
+          message_id: "eml_123",
+          part_id: "part_1",
+          blob_id: "blob/123",
+          name: "invoice.pdf",
+          content_type: "application/pdf",
+          size,
+          text: attachmentText.text,
+        },
+      });
+      expect(result.content).toHaveLength(1);
+    });
+
+    test("reads an Office file sent as application/octet-stream by its name, and marks cut text", async () => {
+      const { result } = await readAttachment(
+        inboxMessage("application/octet-stream", 4, "Report.DOCX"),
+        () => Response.json({ ...attachmentText, format: "docx", truncated: true }),
+      );
+
+      expect(result.structuredContent).toMatchObject({
+        attachment: { text: attachmentText.text, text_truncated: true },
+      });
+    });
+
+    test("tries a file of unknown type that has no extension", async () => {
+      const { result, paths } = await readAttachment(
+        inboxMessage("application/octet-stream", 5 * 1024 * 1024, "invoice"),
+        () => Response.json(attachmentText),
+      );
+
+      expect(paths).toEqual(["messages/eml_123", "attachments/text"]);
+      expect(result.structuredContent).toMatchObject({ attachment: { text: attachmentText.text } });
+    });
+
+    for (const [name, respond] of [
+      ["a scan with no text layer", () => Response.json({ ...attachmentText, text: "" })],
+      // The API cuts text at 100,000 characters; a text file stays whole as a file.
+      [
+        "a file the API reads as plain text",
+        () => Response.json({ ...attachmentText, format: "text" }),
+      ],
+      [
+        "a file Shipmail cannot read",
+        () =>
+          Response.json(
+            {
+              error: { type: "validation_error", message: "This PDF is protected by a password." },
+            },
+            { status: 422 },
+          ),
+      ],
+    ] as const) {
+      test(`returns ${name} as a file`, async () => {
+        const { result, paths } = await readAttachment(
+          inboxMessage("application/pdf", 4, "scan.pdf"),
+          (url) =>
+            url.pathname.endsWith("/text") ? respond() : new Response(new Uint8Array([1, 2, 3, 4])),
+        );
+
+        expect(result.isError).toBeFalsy();
+        expect(paths).toEqual(["messages/eml_123", "attachments/text", "attachments"]);
+        expect(result.structuredContent).not.toHaveProperty("attachment.text");
+        expect(result.content[1]).toMatchObject({
+          type: "resource",
+          resource: { mimeType: "application/pdf", blob: "AQIDBA==" },
+        });
+      });
+    }
+
+    test("does not hide a failure that is not about the file", async () => {
+      const { result, paths } = await readAttachment(
+        inboxMessage("application/pdf", 4, "invoice.pdf"),
+        () =>
+          Response.json(
+            {
+              error: {
+                type: "authorization_error",
+                message: "This attachment is held for security review.",
+              },
+            },
+            { status: 403 },
+          ),
+      );
+
+      expect(result.isError).toBe(true);
+      expect(paths).toEqual(["messages/eml_123", "attachments/text"]);
+    });
+  });
+
   test("rejects a part that is not attached to the selected message", async () => {
     let requestNumber = 0;
     const { server, client } = createPair(async () => {
@@ -394,7 +529,7 @@ describe("read inbox attachment", () => {
     let requestNumber = 0;
     const { server, client } = createPair(async () => {
       requestNumber += 1;
-      return Response.json(inboxMessage("application/pdf", 3 * 1024 * 1024 + 1));
+      return Response.json(inboxMessage("image/png", 3 * 1024 * 1024 + 1));
     });
     await connect(server, client);
 

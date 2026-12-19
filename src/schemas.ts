@@ -799,6 +799,10 @@ export const inboxAttachmentContentSchema = inboxAttachmentSchema
     mailbox_id: z.string(),
     message_id: z.string(),
     text: z.string().optional(),
+    text_truncated: z
+      .boolean()
+      .optional()
+      .describe("True if Shipmail stopped at 100,000 characters or 2,000 PDF pages."),
   });
 
 export const deliveryStatusSchema = z
@@ -2812,6 +2816,12 @@ export const updateInboxThreadAttentionInputSchema = z
     id: idSchema.describe("Mailbox ID."),
     thread_id: noControlString(256, "thread_id").min(1),
     done: z.boolean().optional(),
+    track_reply: z
+      .boolean()
+      .optional()
+      .describe(
+        "Track whether the conversation is waiting on a reply (waiting_on_them). Requires at least one outbound message in the thread.",
+      ),
     follow_up_at: z.iso.datetime({ offset: true }).nullable().optional(),
     assigned_member_id: noControlString(256, "assigned_member_id")
       .min(1)
@@ -2823,21 +2833,28 @@ export const updateInboxThreadAttentionInputSchema = z
       .int()
       .min(1)
       .optional()
-      .describe("Required with done or follow_up_at."),
+      .describe("Required with done, track_reply or follow_up_at."),
     idempotency_key: idempotencyKeySchema,
   })
   .refine(
     (value) =>
       value.assigned_member_id === undefined
-        ? (value.done !== undefined || value.follow_up_at !== undefined) &&
+        ? (value.done !== undefined ||
+            value.track_reply !== undefined ||
+            value.follow_up_at !== undefined) &&
           value.expected_version !== undefined
         : value.done === undefined &&
+          value.track_reply === undefined &&
           value.follow_up_at === undefined &&
           value.expected_version === undefined,
     {
-      message: "Provide done or follow_up_at with expected_version, or assigned_member_id alone.",
+      message:
+        "Provide done, track_reply or follow_up_at with expected_version, or assigned_member_id alone.",
     },
-  );
+  )
+  .refine((value) => !(value.done === true && value.track_reply === true), {
+    message: "Cannot set both done: true and track_reply: true.",
+  });
 
 export const createInboxDraftInputSchema = z
   .object({
@@ -3010,7 +3027,12 @@ export const listReplyScanResultsInputSchema = z.object({
   limit: z.number().int().min(1).max(100).default(50),
 });
 
-const addSignatureSchema = z.boolean().optional().describe("Append the mailbox signature, if any.");
+const addSignatureSchema = z
+  .boolean()
+  .optional()
+  .describe(
+    "Append the mailbox signature or, if absent, the company signature. A personal signature takes priority on a shared mailbox when sending for a person.",
+  );
 
 // MCP tools carry files as staged attachment ids only, never inline base64.
 const replyAttachmentFields = {
@@ -3331,6 +3353,15 @@ const sendMessageFieldsSchema = z.object({
   html: z.string().max(512_000).optional().describe("Omit when template is set."),
   text: z.string().max(256_000).optional().describe("Omit when template is set."),
   template: sendMessageTemplateInputSchema.optional(),
+  verification_code: z
+    .strictObject({
+      code: z.string().regex(/^[A-Za-z0-9]{4,12}$/),
+      origin: z.string().max(998),
+    })
+    .optional()
+    .describe(
+      "Adds OTP-Token for the HTTPS origin where the code is entered. Include the code in each body. Returns 403 external_send_requires_review if the key must hold this send.",
+    ),
   in_reply_to: noControlString(998, "in_reply_to").optional(),
   references: z.array(noControlString(998, "references")).max(50).optional(),
   staged_attachment_ids: z
@@ -3762,6 +3793,7 @@ export const listSuppressionsInputSchema = paginationInputSchema.extend({
     .optional()
     .describe("Only entries with this reason. unsubscribe: newsletter opt-outs."),
   scope: z.enum(SUPPRESSION_SCOPES).optional().describe("Only entries with this scope."),
+  email: emailSchema.optional().describe("Only this exact address."),
 });
 export const addSuppressionInputSchema = z.object({
   email: emailSchema,
@@ -4767,9 +4799,13 @@ const NO_CONTROL_CHARS_EXCEPT_LINE_BREAKS = /^[^\x00-\x08\x0B\x0C\x0E-\x1F\x7F]*
 
 type NewsletterBlockFields = {
   readonly text: (max: number, fieldName: string) => z.ZodString;
+  readonly trimmedText: (max: number) => z.ZodString;
+  readonly pollText: (max: number) => z.ZodString;
   readonly multiline: (max: number, fieldName: string) => z.ZodString;
   readonly linkUrl: z.ZodType<string>;
   readonly imageUrl: z.ZodType<string>;
+  readonly webUrl: z.ZodType<string>;
+  readonly httpsUrl: z.ZodType<string>;
   readonly videoUrl: z.ZodType<string>;
 };
 
@@ -4778,6 +4814,15 @@ type NewsletterBlockFields = {
 // a successful write into an output-schema error.
 const newsletterBlockArgumentFields: NewsletterBlockFields = {
   text: noControlString,
+  trimmedText: (max) => z.string().trim().max(max).regex(NO_CONTROL_CHARS),
+  pollText: (max) =>
+    z
+      .string()
+      .trim()
+      .min(1)
+      .max(max)
+      .regex(NO_CONTROL_CHARS)
+      .refine((value) => !value.includes("{{"), "Remove merge tags from poll text."),
   multiline: (max, fieldName) =>
     z
       .string()
@@ -4787,26 +4832,49 @@ const newsletterBlockArgumentFields: NewsletterBlockFields = {
       }),
   linkUrl: newsletterLinkUrlSchema,
   imageUrl: publicHttpsUrlSchema,
+  webUrl: z.url({ protocol: /^https?$/ }).max(2048),
+  httpsUrl: z
+    .url({ protocol: /^https$/ })
+    .max(2048)
+    .refine((value) => {
+      try {
+        const url = new URL(value);
+        return (
+          /^https:\/\//i.test(value) && !url.username && !url.password && !/[{}]/.test(url.hostname)
+        );
+      } catch {
+        return false;
+      }
+    }, "Use an absolute HTTPS URL without credentials.")
+    .describe("Absolute HTTPS URL without credentials."),
   videoUrl: newsletterVideoUrlSchema,
 };
 const newsletterBlockResponseFields: NewsletterBlockFields = {
   text: (max) => z.string().max(max),
+  trimmedText: (max) => z.string().max(max),
+  pollText: (max) => z.string().min(1).max(max),
   multiline: (max) => z.string().max(max),
   linkUrl: z.string(),
   imageUrl: z.string(),
+  webUrl: z.string(),
+  httpsUrl: z.string(),
   videoUrl: z.string(),
 };
 
 // Described once on each blocks field rather than on every block type, which would repeat it in
-// the tool schema for each of the 14 types.
+// the tool schema for each block type.
 const NEWSLETTER_BLOCKS_DESCRIPTION =
   "Per-block visibility: channel all, email or web; segment_id with segment_rule in or not_in. Segment membership is fixed when the send is scheduled. The website shows a block as a reader in no segment sees it. Welcome emails take channel only.";
 
 function newsletterBlockSchema({
   text,
+  trimmedText,
+  pollText,
   multiline,
   linkUrl,
   imageUrl,
+  webUrl,
+  httpsUrl,
   videoUrl,
 }: NewsletterBlockFields): z.ZodType<NewsletterBlock> {
   const blockText = text(10_000, "newsletter block text").min(1);
@@ -4859,6 +4927,7 @@ function newsletterBlockSchema({
   return z.discriminatedUnion("type", [
     z.object({
       type: z.literal("heading"),
+      cover: z.enum(["agentic", "saas", "playful", "developer"]).optional(),
       visibility,
       text: blockText,
       level: z.union([z.literal(1), z.literal(2), z.literal(3)]).optional(),
@@ -4898,6 +4967,20 @@ function newsletterBlockSchema({
       link_url: linkUrl.nullish(),
       caption: optionalText,
       caption_url: linkUrl.nullish(),
+      width_percent: z.number().int().min(10).max(100).optional(),
+      crop: z
+        .object({
+          original_url: imageUrl,
+          x: z.number().min(0).lt(1),
+          y: z.number().min(0).lt(1),
+          width: z.number().positive().max(1),
+          height: z.number().positive().max(1),
+        })
+        .refine(
+          ({ x, y, width, height }) => x + width <= 1 && y + height <= 1,
+          "Keep the crop inside the image.",
+        )
+        .optional(),
     }),
     z.object({
       type: z.literal("video"),
@@ -4912,6 +4995,120 @@ function newsletterBlockSchema({
       ratio: newsletterColumnRatioSchema.optional(),
       left: columnContent,
       right: columnContent,
+    }),
+    z.object({
+      type: z.literal("link_card"),
+      visibility,
+      url: webUrl,
+      title: text(160, "link card title").nullish(),
+      description: text(360, "link card description").nullish(),
+      image_url: imageUrl.nullish(),
+      alt: text(300, "link card alt text").nullish(),
+      layout: z.enum(["large", "compact", "text"]).optional().describe("Defaults to large."),
+    }),
+    z
+      .object({
+        type: z.literal("product"),
+        visibility,
+        image_url: imageUrl,
+        alt: trimmedText(300).min(1),
+        name: trimmedText(100).min(1),
+        label: trimmedText(60).min(1),
+        url: httpsUrl,
+        description: trimmedText(300).nullish(),
+        price: trimmedText(40).nullish(),
+        original_price: trimmedText(40).nullish().describe("Requires price."),
+        image_position: z.enum(["left", "above"]).optional().describe("Defaults to left."),
+      })
+      .refine((product) => !product.original_price || !!product.price, {
+        path: ["price"],
+        message: "Include price when you supply original_price.",
+      }),
+    z.object({
+      type: z.literal("gallery"),
+      visibility,
+      images: z
+        .array(
+          z.object({
+            image_url: imageUrl,
+            alt: trimmedText(300).min(1),
+            caption: trimmedText(120).nullish(),
+            url: httpsUrl.nullish(),
+          }),
+        )
+        .min(2)
+        .max(6),
+      columns: z
+        .union([z.literal(2), z.literal(3)])
+        .optional()
+        .describe("Defaults to 3."),
+      mobile_columns: z
+        .union([z.literal(1), z.literal(2)])
+        .optional()
+        .describe("Defaults to 1."),
+    }),
+    z
+      .object({
+        type: z.literal("table"),
+        visibility,
+        headers: z.array(trimmedText(80).min(1)).min(2).max(4),
+        rows: z
+          .array(z.array(trimmedText(300)).min(2).max(4))
+          .min(1)
+          .max(12)
+          .describe("One plain text cell per header. Each row needs a nonblank cell."),
+        caption: trimmedText(120).nullish(),
+        align: z
+          .array(newsletterButtonAlignSchema)
+          .min(2)
+          .max(4)
+          .optional()
+          .describe("One alignment per header. Defaults to left for every column."),
+        row_headers: z
+          .boolean()
+          .optional()
+          .describe("Defaults to true. Requires a nonblank first cell in every row."),
+        mobile: z.enum(["stack", "grid"]).optional().describe("Defaults to stack."),
+      })
+      .superRefine(({ headers, rows, align, row_headers }, ctx) => {
+        if (align && align.length !== headers.length) {
+          ctx.addIssue({
+            code: "custom",
+            path: ["align"],
+            message: "Use one alignment per header.",
+          });
+        }
+        rows.forEach((row, i) => {
+          if (row.length !== headers.length) {
+            ctx.addIssue({
+              code: "custom",
+              path: ["rows", i],
+              message: "Use one cell per header.",
+            });
+          }
+          if (row_headers !== false && !row[0]?.trim()) {
+            ctx.addIssue({ code: "custom", path: ["rows", i, 0], message: "Enter a row header." });
+          } else if (!row.some((cell) => cell.trim())) {
+            ctx.addIssue({
+              code: "custom",
+              path: ["rows", i],
+              message: "Enter at least one nonblank cell.",
+            });
+          }
+        });
+      }),
+    z.object({
+      type: z.literal("table_of_contents"),
+      visibility,
+      title: trimmedText(80).nullish().describe("Omit or leave blank for no title."),
+      depth: z
+        .union([z.literal(2), z.literal(3)])
+        .optional()
+        .describe(
+          "List visible headings in document order from H1 through this level. Defaults to 2.",
+        ),
+      numbered: z.boolean().optional().describe("Defaults to true."),
+      linked: z.boolean().optional().describe("Defaults to true."),
     }),
     z.object({
       type: z.literal("link_list"),
@@ -4957,6 +5154,25 @@ function newsletterBlockSchema({
         .describe(
           "A newsletter event (nwsevt_...), created in the dashboard. Shows its card with Going and Not going buttons; an event outside the issue's organization and audience renders nothing.",
         ),
+    }),
+    z.object({
+      type: z.literal("poll"),
+      visibility,
+      question: pollText(160).describe(
+        "Each email recipient can confirm one answer and change it later. Previews, test sends, web pages and feeds show read-only options.",
+      ),
+      answers: z
+        .array(pollText(80))
+        .min(2)
+        .max(6)
+        .refine(
+          (answers) =>
+            new Set(answers.map((answer) => answer.toLowerCase())).size === answers.length,
+          "Poll answers must be distinct after trimming and ignoring case.",
+        )
+        .describe("Distinct answers after trimming and ignoring case."),
+      allow_comments: z.boolean().optional().describe("Defaults to true."),
+      show_results: z.boolean().optional().describe("Defaults to true."),
     }),
     z.object({
       type: z.literal("custom_html"),

@@ -4,7 +4,11 @@ import { describe, expect, test } from "bun:test";
 import { ShipmailClient } from "shipmail";
 
 import type { CrossOrganizationGrant } from "../cross-organization-tools.js";
-import { CONNECTION_SCOPED_RESOURCE_URIS, registerResources } from "../resources.js";
+import {
+  CONNECTION_SCOPED_RESOURCE_URIS,
+  registerResources,
+  resourceTemplateToolName,
+} from "../resources.js";
 
 type StubFetch = (...args: Parameters<typeof fetch>) => Promise<Response>;
 
@@ -309,5 +313,43 @@ describe("MCP list resources across organizations", () => {
         organizations: [{ organization: { id: "one" } }, { organization: { id: "two" } }],
       });
     }
+  });
+});
+
+describe("resource template tools", () => {
+  // The hosted endpoint refuses a read whose tool the routed grant cannot run. A template offered
+  // under one tool but mapped to another, or to none, would slip past that check.
+  test("each template is offered with exactly the tool a read of it maps to", async () => {
+    const { server, client } = buildPair(async () => Response.json({}));
+    await connectPair(server, client);
+    const templates = (await client.listResourceTemplates()).resourceTemplates.map(
+      (template) => template.uriTemplate,
+    );
+    expect(templates.length).toBeGreaterThan(5);
+
+    for (const template of templates) {
+      const uri = template.replace(/\{[a-z_]+\}/g, "mbx_1");
+      const tool = resourceTemplateToolName(uri);
+      expect(`${template}: ${tool === null ? "none" : "mapped"}`).toBe(`${template}: mapped`);
+      if (tool === null) continue;
+
+      const only = buildPair(async () => Response.json({}), [], new Set([tool]));
+      await connectPair(only.server, only.client);
+      const offered = (await only.client.listResourceTemplates()).resourceTemplates.map(
+        (entry) => entry.uriTemplate,
+      );
+      expect(offered).toEqual([template]);
+    }
+  });
+
+  test("maps nested mailbox URIs to their own tools", () => {
+    expect(resourceTemplateToolName("shipmail://mailboxes/mbx_1")).toBe("shipmail_get_mailbox");
+    expect(resourceTemplateToolName("shipmail://mailboxes/mbx_1/inbox/threads/thr_1")).toBe(
+      "shipmail_get_mailbox_inbox_thread",
+    );
+    expect(resourceTemplateToolName("shipmail://mailboxes/mbx_1/threads/thr_1")).toBe(
+      "shipmail_get_thread",
+    );
+    expect(resourceTemplateToolName("shipmail://mailboxes")).toBeNull();
   });
 });

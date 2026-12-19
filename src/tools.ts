@@ -686,6 +686,25 @@ function normalizeAttachmentContentType(contentType: string): string {
   return mediaType && MEDIA_TYPE_PATTERN.test(mediaType) ? mediaType : "application/octet-stream";
 }
 
+// The API's limit for GET /mailboxes/{id}/inbox/attachments/text.
+const MAX_MCP_ATTACHMENT_TEXT_BYTES = 10 * 1024 * 1024;
+const TEXT_EXTRACTION_MEDIA_TYPES = new Set([
+  "application/pdf",
+  "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+  "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+  "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+]);
+
+// Mail clients often send these files as application/octet-stream, with or without a file
+// extension, so a file declared with that type is tried too. The API refuses one it cannot read.
+function mayHoldDocumentText(contentType: string, name: string | null): boolean {
+  return (
+    TEXT_EXTRACTION_MEDIA_TYPES.has(normalizeAttachmentContentType(contentType)) ||
+    /^\s*application\/octet-stream\s*(?:;|$)/i.test(contentType) ||
+    /\.(?:pdf|docx|xlsx|pptx)$/i.test(name ?? "")
+  );
+}
+
 function isTextAttachment(contentType: string): boolean {
   return normalizeAttachmentContentType(contentType).startsWith("text/");
 }
@@ -2244,7 +2263,8 @@ export function registerTools(
       "shipmail_update_mailbox_rule",
       {
         title: "Update Mailbox Rule",
-        description: "Owner, Admin, or a Member with the only grant.",
+        description:
+          "Change an inbox rule: its name, conditions, actions, position, or whether it is on. Owner, Admin, or a Member with the only grant.",
         inputSchema: updateMailboxRuleInputSchema,
         outputSchema: mailboxRuleOutputSchema,
         annotations: {
@@ -2290,7 +2310,8 @@ export function registerTools(
       "shipmail_delete_mailbox_rule",
       {
         title: "Delete Mailbox Rule",
-        description: "Owner, Admin, or a Member with the only grant.",
+        description:
+          "Delete an inbox rule so it no longer runs on future mail. Owner, Admin, or a Member with the only grant.",
         inputSchema: deleteMailboxRuleInputSchema,
         outputSchema: acknowledgmentOutputSchema,
         annotations: {
@@ -2534,7 +2555,8 @@ export function registerTools(
       "shipmail_read_mailbox_inbox_attachment",
       {
         title: "Read Mailbox Inbox Attachment",
-        description: "Text in attachment.text, else an embedded resource. Max 3 MB.",
+        description:
+          "Read attachment.text from PDF, DOCX, XLSX or PPTX files up to 10 MB or text files up to 3 MB. Other files are embedded up to 3 MB.",
         inputSchema: readMailboxInboxAttachmentInputSchema,
         outputSchema: inboxAttachmentContentOutputSchema,
         annotations: { readOnlyHint: true, openWorldHint: true },
@@ -2554,6 +2576,42 @@ export function registerTools(
             );
             if (!attachment) {
               throw new NotFoundError(`Attachment part ${part_id} was not found on this message.`);
+            }
+            const content = {
+              object: "inbox_attachment_content" as const,
+              mailbox_id: id,
+              message_id: message.id,
+              part_id: attachment.part_id,
+              blob_id: attachment.blob_id,
+              name: attachment.name,
+              content_type: attachment.content_type,
+            };
+            if (
+              mayHoldDocumentText(attachment.content_type, attachment.name) &&
+              attachment.size <= MAX_MCP_ATTACHMENT_TEXT_BYTES
+            ) {
+              // A file Shipmail cannot read, a scan with no text layer, and a plain text file sent
+              // as application/octet-stream go on as a file below.
+              const read = await client.mailboxes
+                .readInboxAttachmentText(id, {
+                  blob_id: attachment.blob_id,
+                  message_id: message.id,
+                })
+                .catch((error: unknown) => {
+                  if (error instanceof ValidationError) return null;
+                  throw error;
+                });
+              if (read && read.format !== "text" && read.text !== "") {
+                text = read.text;
+                return {
+                  attachment: {
+                    ...content,
+                    size: attachment.size,
+                    text,
+                    ...(read.truncated ? { text_truncated: true } : {}),
+                  },
+                };
+              }
             }
             if (attachment.size > MAX_MCP_ATTACHMENT_BYTES) {
               throw new ValidationError("Attachment exceeds the MCP read limit of 3 MB.");
@@ -2586,13 +2644,7 @@ export function registerTools(
 
             return {
               attachment: {
-                object: "inbox_attachment_content",
-                mailbox_id: id,
-                message_id: message.id,
-                part_id: attachment.part_id,
-                blob_id: attachment.blob_id,
-                name: attachment.name,
-                content_type: attachment.content_type,
+                ...content,
                 size: bytes.byteLength,
                 ...(text !== undefined ? { text } : {}),
               },
@@ -2685,7 +2737,7 @@ export function registerTools(
       {
         title: "Update Inbox Thread Attention",
         description:
-          "Complete, reopen, snooze, or assign (assigned_member_id alone, null unassigns). Others need the current version.",
+          "Mark done, reopen, track a reply (waiting_on_them), schedule a follow-up, or assign (assigned_member_id alone, null unassigns). Others need the current version.",
         inputSchema: updateInboxThreadAttentionInputSchema,
         outputSchema: inboxThreadAttentionOutputSchema,
         annotations: {
@@ -4463,7 +4515,7 @@ export function registerTools(
       {
         title: "List Suppressions",
         description:
-          "List suppressions and newsletter opt-outs, newest first; source tells them apart. expires_at is null when permanent; a soft bounce lasts 30 days. Scope all blocks every send, MCP sends included; only mail a person writes in a mailbox ignores a soft_bounce. A complaint blocks only its kind: marketing, transactional or mailbox. Only resubscribing lifts an opt-out.",
+          "List suppressions and newsletter opt-outs, newest first; source tells them apart. A credential limited to some mailboxes, domains or audiences must pass email. expires_at is null when permanent; a soft bounce lasts 30 days. Scope all blocks every send, MCP sends included; only mail a person writes in a mailbox ignores a soft_bounce. A complaint blocks only its kind: marketing, transactional or mailbox. Only resubscribing lifts an opt-out.",
         inputSchema: listSuppressionsInputSchema,
         outputSchema: suppressionsOutputSchema,
         annotations: { readOnlyHint: true, openWorldHint: false },
@@ -4475,10 +4527,12 @@ export function registerTools(
             cursor?: string;
             scope?: SuppressionScope;
             reason?: SuppressionListReason;
+            email?: string;
           } = {
             limit: args.limit,
           };
           if (args.cursor !== undefined) params.cursor = args.cursor;
+          if (args.email !== undefined) params.email = args.email;
           if (args.scope !== undefined) params.scope = args.scope;
           if (args.reason !== undefined) params.reason = args.reason;
           return client.suppressions.list(params);
@@ -4517,7 +4571,7 @@ export function registerTools(
       {
         title: "Remove Suppression",
         description:
-          "Remove one address's bounce, complaint or manual suppression. Opt-outs stay: newsletter_optout_remains says so, and an address with only an opt-out returns a conflict.",
+          "Remove one address's bounce, complaint or manual suppression. Opt-outs stay: newsletter_optout_remains says so, and an address with only an opt-out returns a conflict. Refused to a credential limited to some mailboxes, domains or audiences.",
         inputSchema: removeSuppressionInputSchema,
         outputSchema: removeSuppressionOutputSchema,
         annotations: {
@@ -4551,7 +4605,7 @@ export function registerTools(
       {
         title: "Remove Suppressions in Bulk",
         description:
-          "Up to 500 addresses, one result each in order. Retry failed ones; skipped_consent_opt_out means only an opt-out.",
+          "Up to 500 addresses, one result each in order. Retry failed ones; skipped_consent_opt_out means only an opt-out. Refused to a credential limited to some mailboxes, domains or audiences.",
         inputSchema: removeSuppressionsBatchInputSchema,
         outputSchema: removeSuppressionsBatchOutputSchema,
         annotations: {
@@ -4810,7 +4864,8 @@ export function registerTools(
       "shipmail_create_template",
       {
         title: "Create Template",
-        description: "Create an email template. Publish it before sending.",
+        description:
+          "Create an email template. Publish it before sending. Refused to a credential limited to some mailboxes, domains or audiences.",
         inputSchema: createTemplateInputSchema,
         outputSchema: templateOutputSchema,
         annotations: {
@@ -4833,7 +4888,7 @@ export function registerTools(
       {
         title: "Update Template",
         description:
-          "Change a template's draft. Sends use the published version until you publish again.",
+          "Change a template's draft. Sends use the published version until you publish again. Refused to a credential limited to some mailboxes, domains or audiences.",
         inputSchema: updateTemplateInputSchema,
         outputSchema: templateOutputSchema,
         annotations: {
@@ -4858,7 +4913,8 @@ export function registerTools(
       "shipmail_delete_template",
       {
         title: "Delete Template",
-        description: "Deletes all its versions. Sends that name it then fail.",
+        description:
+          "Deletes all its versions. Sends that name it then fail. Refused to a credential limited to some mailboxes, domains or audiences.",
         inputSchema: templateByIdInputSchema,
         outputSchema: acknowledgmentOutputSchema,
         annotations: {
@@ -4882,7 +4938,7 @@ export function registerTools(
       {
         title: "Publish Template",
         description:
-          "Publish a template's draft as its next version. Sends without a pinned version use it.",
+          "Publish a template's draft as its next version. Sends without a pinned version use it. Refused to a credential limited to some mailboxes, domains or audiences.",
         inputSchema: idempotentTemplateByIdInputSchema,
         outputSchema: templateOutputSchema,
         annotations: {
@@ -4962,7 +5018,7 @@ export function registerTools(
       {
         title: "Restore Template Version",
         description:
-          "Copy a published version into the template's draft, replacing it. Publish to make sends use it.",
+          "Copy a published version into the template's draft, replacing it. Publish to make sends use it. Refused to a credential limited to some mailboxes, domains or audiences.",
         inputSchema: restoreTemplateVersionInputSchema,
         outputSchema: templateOutputSchema,
         annotations: {

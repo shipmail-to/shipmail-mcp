@@ -9,7 +9,11 @@ import {
   registerCrossOrganizationTools,
 } from "./cross-organization-tools.js";
 import { registerPrompts } from "./prompts.js";
-import { CONNECTION_SCOPED_RESOURCE_URIS, registerResources } from "./resources.js";
+import {
+  CONNECTION_SCOPED_RESOURCE_URIS,
+  registerResources,
+  resourceTemplateToolName,
+} from "./resources.js";
 import { registerTools } from "./tools.js";
 import { VERSION } from "./version.js";
 
@@ -17,6 +21,7 @@ export {
   CONNECTION_SCOPED_RESOURCE_URIS,
   CROSS_ORGANIZATION_TOOL_BY_BASE_NAME,
   CROSS_ORGANIZATION_TOOL_NAMES,
+  resourceTemplateToolName,
 };
 
 export type HostedOrganizationGrant = {

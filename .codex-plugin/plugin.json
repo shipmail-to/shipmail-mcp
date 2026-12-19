@@ -1,6 +1,6 @@
 {
   "name": "shipmail",
-  "version": "0.9.18",
+  "version": "0.9.19",
   "description": "Modern email for your business. Inboxes, calendars, newsletters, bookings and an AI assistant, plus transactional email and an API for your agents.",
   "author": {
     "name": "Shipmail",
@@ -22,7 +22,7 @@
   "interface": {
     "displayName": "Shipmail",
     "shortDescription": "Modern email for your business",
-    "longDescription": "Work with your Shipmail email and calendar from ChatGPT. Find and summarize email, draft replies, and send messages after you approve the recipients and the text. Check your calendar for free time and create events. With full account access you can also write and schedule newsletters, manage booking pages and automations, and add domains and mailboxes.\n\nShipmail is modern email for your business, with real mailboxes, webmail, a calendar, newsletters, booking pages, transactional email and an API. This plugin is for Shipmail customers: founders, small teams and agencies who run their business email on Shipmail. You need a Shipmail account. When you connect, you choose what ChatGPT may do, and it can only use those permissions. If you sign in with a mailbox address and its password, the connection covers that mailbox's email and calendar only. ChatGPT asks before it sends an email or a newsletter.",
+    "longDescription": "Work with your Shipmail email and calendar from ChatGPT. Find and summarize email, draft replies, and send messages when you ask. Check your calendar for free time and create events. With full account access you can also write and schedule newsletters, manage booking pages and automations, and add domains and mailboxes.\n\nShipmail is modern email for your business, with real mailboxes, webmail, a calendar, newsletters, booking pages, transactional email and an API. This plugin is for Shipmail customers: founders, small teams and agencies who run their business email on Shipmail. You need a Shipmail account. When you connect, you choose what ChatGPT may do, and it can only use those permissions. If you sign in with a mailbox address and its password, the connection covers that mailbox's email and calendar only. If ChatGPT should never send email, choose Read and draft when you connect.",
     "developerName": "Shipmail",
     "category": "Productivity",
     "websiteURL": "https://shipmail.to",
@@ -62,10 +62,10 @@
               "expected_behavior": "Creates a reply draft in the 'Wholesale pricing for 3 shops' conversation with the requested text, shows it, and does not send it. The draft appears in the Shipmail inbox for that thread."
             },
             {
-              "description": "Send a new email only after the user confirms recipients and text.",
+              "description": "Send a new email with the recipient, subject and text the user gives.",
               "prompt": "Send an email from hello@shipmail.space to team@shipmail.space with the subject 'Packing schedule' saying the wholesale order ships on Friday.",
               "tools_triggered": "shipmail_list_mailboxes, shipmail_send_message",
-              "expected_behavior": "Shows the sender, recipient, subject and body and asks for confirmation first. After the user confirms, sends the email and reports that it was sent. If the user declines, nothing is sent."
+              "expected_behavior": "Sends the email from hello@shipmail.space to team@shipmail.space with the requested subject and text, then reports that it was sent. ChatGPT may ask for confirmation first, depending on the user's settings."
             },
             {
               "description": "Check calendar availability.",

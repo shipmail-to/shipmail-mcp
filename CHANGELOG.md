@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.9.19 (2026-12-19)
+
+
+### Features
+
+* **api:** let senders mark verification codes in email
+* **api:** support retroactive track_reply on thread PATCH and rename FR Snoozed to Reportés
+
+
+### Bug Fixes
+
+* **mcp:** keep approved connector clients and correct the ChatGPT listing
+* **security:** close the gaps found by the security assessment
+
 ## 0.9.18 (2026-12-11)
 
 

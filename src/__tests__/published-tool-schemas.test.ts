@@ -90,8 +90,9 @@ const cases: { tool: string; schema: z.ZodType; input: Record<string, unknown> }
         {
           mailbox_id: "mbx_1",
           to: [{ address: "ana@example.com", name: "Ana" }],
-          subject: "Hello",
-          text: "Hi Ana",
+          subject: "Sign in",
+          text: "Your code is 004200.",
+          verification_code: { code: "004200", origin: "https://app.example.com" },
         },
       ],
     },
