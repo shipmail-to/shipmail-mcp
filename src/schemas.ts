@@ -6959,3 +6959,115 @@ export const uploadDomainLogoInputSchema = z.object({
   data_base64: z.base64().min(4).max(1_398_104),
 });
 export const domainLogoOutputSchema = z.object({ url: z.url() });
+
+const fileItemIdSchema = z
+  .string()
+  .regex(/^dri_[0-9A-Za-z]{10,40}$/, "File ID must be a dri_ ID.")
+  .describe("A Team item ID (dri_ prefix).");
+const fileNameSchema = z
+  .string()
+  .min(1)
+  .max(255)
+  .describe("Item name. A slash, a control character, . and .. are refused.");
+const fileParentSchema = fileItemIdSchema
+  .nullable()
+  .optional()
+  .describe("A Team folder ID. Null or omitted means the Team root.");
+
+export const fileItemSchema = z.object({
+  object: z.literal("file_item"),
+  id: z.string(),
+  kind: z.enum(["file", "folder"]),
+  name: z.string(),
+  parent_id: z.string().nullable(),
+  status: z.enum(["pending", "ready", "trashed"]),
+  size_bytes: z.number(),
+  content_type: z.string().nullable(),
+  child_count: z.number().nullable(),
+  created_at: z.string(),
+  updated_at: z.string(),
+  trashed_at: z.string().nullable(),
+  updated_by: z.object({ user_id: z.string(), name: z.string() }).nullable(),
+});
+
+export const fileOutputSchema = z.object({ file: fileItemSchema });
+export const filesOutputSchema = z.object({
+  data: z.array(fileItemSchema),
+  pagination: paginationSchema,
+});
+export const fileDownloadOutputSchema = z.object({
+  download: z.object({
+    object: z.literal("file_download"),
+    url: z.string().describe("Downloads the file for 5 minutes. Fetch it without the API key."),
+    expires_at: z.string(),
+  }),
+});
+
+export const listFilesInputSchema = paginationInputSchema
+  .extend({
+    folder_id: fileItemIdSchema.optional().describe("A Team folder ID. Omit it for the Team root."),
+  })
+  .strict();
+export const fileByIdInputSchema = z.object({ id: fileItemIdSchema }).strict();
+export const createFileFolderInputSchema = z
+  .object({
+    name: fileNameSchema,
+    parent_id: fileParentSchema,
+    idempotency_key: idempotencyKeySchema,
+  })
+  .strict();
+export const updateFileInputSchema = z
+  .object({
+    id: fileItemIdSchema,
+    name: fileNameSchema.optional(),
+    parent_id: fileItemIdSchema
+      .nullable()
+      .optional()
+      .describe("The Team folder to move the item into. Null moves it to the Team root."),
+    idempotency_key: idempotencyKeySchema,
+  })
+  .strict()
+  .refine((value) => value.name !== undefined || value.parent_id !== undefined, {
+    message: "Send name, parent_id, or both.",
+  });
+export const trashFileInputSchema = fileByIdInputSchema
+  .extend({ idempotency_key: idempotencyKeySchema })
+  .strict();
+
+// The whole tool call must fit the HTTP transport's 4 MiB request body and the stdio transport's
+// 10 MiB line buffer. Base64 adds a third, so 2 MiB of content leaves room for the JSON around it.
+export const MCP_FILE_UPLOAD_MAX_BYTES = 2 * 1024 * 1024;
+
+const BASE64_PATTERN = /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/;
+
+// Standard padded base64 that decodes and encodes back to the same text, so no byte is dropped.
+export function isStrictBase64(value: string): boolean {
+  return BASE64_PATTERN.test(value) && Buffer.from(value, "base64").toString("base64") === value;
+}
+
+// The byte count that strict base64 decodes to.
+function base64ByteLength(value: string): number {
+  const padding = value.endsWith("==") ? 2 : value.endsWith("=") ? 1 : 0;
+  return (value.length / 4) * 3 - padding;
+}
+
+export const uploadFileInputSchema = z
+  .object({
+    name: fileNameSchema,
+    content_base64: z
+      .string()
+      .max(Math.ceil(MCP_FILE_UPLOAD_MAX_BYTES / 3) * 4, "The file is larger than 2 MB.")
+      .refine(isStrictBase64, "content_base64 must be complete, padded standard base64.")
+      .refine(
+        (value) => base64ByteLength(value) <= MCP_FILE_UPLOAD_MAX_BYTES,
+        "The file is larger than 2 MB.",
+      )
+      .describe("The file's bytes, standard base64 with padding. At most 2 MB of content."),
+    content_type: z
+      .string()
+      .max(255)
+      .optional()
+      .describe("The file's media type. Defaults to application/octet-stream."),
+    parent_id: fileParentSchema,
+  })
+  .strict();

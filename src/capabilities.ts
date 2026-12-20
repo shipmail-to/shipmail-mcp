@@ -15,6 +15,7 @@ export const MCP_PERMISSION_GROUP_NAMES = [
   "calendar_write",
   "booking_pages",
   "booking_appearance",
+  "files",
   "forwarding",
   "mailbox_rules",
   "members",
@@ -47,6 +48,7 @@ export const MCP_MEMBER_PERMISSION_GROUP_NAMES = [
   "calendar_read",
   "calendar_write",
   "automations",
+  "files",
 ] as const satisfies readonly McpPermissionGroupName[];
 
 export type McpRole = "owner" | "member";
@@ -149,6 +151,14 @@ export const MCP_PERMISSION_GROUPS = [
     description:
       "Read and change the booking accent, corners, Shipmail badge and the sites allowed to embed booking pages.",
     scopes: ["booking_settings:read", "booking_settings:write"],
+    persistent: true,
+  },
+  {
+    name: "files",
+    label: "Drive",
+    description:
+      "List, upload, download, rename, move and trash files in the organization's Team space in Drive.",
+    scopes: ["files:read", "files:write"],
     persistent: true,
   },
   {
@@ -562,6 +572,13 @@ const CAPABILITY_ROWS = [
   ["shipmail_get_calendar_availability", "getCalendarAvailability", "calendar:read"],
   ["shipmail_get_booking_settings", "getBookingSettings", "booking_settings:read"],
   ["shipmail_update_booking_settings", "updateBookingSettings", "booking_settings:write"],
+  ["shipmail_list_files", "listFiles", "files:read"],
+  ["shipmail_get_file", "getFile", "files:read"],
+  ["shipmail_get_file_download_url", "getFileDownload", "files:read"],
+  ["shipmail_create_file_folder", "createFileFolder", "files:write"],
+  ["shipmail_upload_file", "createFileUpload", "files:write"],
+  ["shipmail_update_file", "updateFile", "files:write"],
+  ["shipmail_trash_file", "trashFile", "files:write"],
   ["shipmail_list_bookings", "listBookings", "calendar:read"],
   ["shipmail_list_booking_pages", "listBookingPages", "booking_pages:read"],
   ["shipmail_create_booking_page", "createBookingPage", "booking_pages:write"],
@@ -691,6 +708,8 @@ const DESTRUCTIVE_TOOLS: ReadonlySet<McpToolName> = new Set<McpToolName>([
   "shipmail_update_booking_settings",
   "shipmail_update_booking_page",
   "shipmail_update_booking_link",
+  "shipmail_update_file",
+  "shipmail_trash_file",
 ]);
 
 // Reviewed writes that only add state inside Shipmail. A write in no list fails at load time,
@@ -719,6 +738,8 @@ const LOCAL_WRITE_TOOLS: ReadonlySet<McpToolName> = new Set<McpToolName>([
   "shipmail_create_newsletter_flow_email",
   "shipmail_create_booking_page",
   "shipmail_create_booking_link",
+  "shipmail_create_file_folder",
+  "shipmail_upload_file",
 ]);
 
 // Writes that reach outside Shipmail without naming a recipient: DNS and SES identities, public
@@ -863,6 +884,7 @@ function permissionGroupFor(
   if (requiredScope.startsWith("members:")) return "members";
   if (requiredScope.startsWith("organization:")) return "organization_settings";
   if (requiredScope.startsWith("booking_settings:")) return "booking_appearance";
+  if (requiredScope.startsWith("files:")) return "files";
   if (requiredScope === "webhooks:write") return "webhooks";
   if (requiredScope.startsWith("webhooks:")) return "webhooks_read";
   if (requiredScope.startsWith("newsletters:")) return "newsletters";

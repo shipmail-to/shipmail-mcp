@@ -16,6 +16,7 @@ import {
   automationTestSchema,
   createCustomerInputSchema,
   createEventQueueInputSchema,
+  createFileFolderInputSchema,
   createMailboxAliasInputSchema,
   createMailboxForwardingInputSchema,
   createNewsletterDomainInputSchema,
@@ -33,6 +34,7 @@ import {
   docsSearchResultSchema,
   emailCopySchema,
   eventQueueSchema,
+  fileItemSchema,
   inboxDraftSchema,
   inboxFullMessageSchema,
   inboxMessageSchema,
@@ -130,6 +132,10 @@ const INTENTIONALLY_EXCLUDED: Readonly<Record<string, string>> = {
     "Import completion belongs to the raw multipart upload flow outside a JSON MCP tool call.",
   abortMailboxImportUpload:
     "Import upload cleanup belongs to the raw multipart upload flow outside a JSON MCP tool call.",
+  signFileUploadPart:
+    "shipmail_upload_file signs, sends and completes the parts itself; a part's bytes cannot travel in a JSON MCP tool call.",
+  completeFileUpload: "shipmail_upload_file completes the upload it started.",
+  cancelFileUpload: "shipmail_upload_file cancels an upload that fails.",
   listOrganizations:
     "shipmail_status lists the organizations of a connection with several, which the MCP server already knows from its grants.",
   setMemberManageOnly:
@@ -581,6 +587,12 @@ const OPENAPI_SCHEMA_COVERAGE = [
     componentName: "UpsertCustomerRequest",
     mcpKeys: upsertCustomerInputSchema.keyof().options,
     mcpOnlyKeys: ["source", "external_id", "idempotency_key"],
+  },
+  { componentName: "FileItem", mcpKeys: fileItemSchema.keyof().options, mcpOnlyKeys: [] },
+  {
+    componentName: "CreateFileFolderRequest",
+    mcpKeys: createFileFolderInputSchema.keyof().options,
+    mcpOnlyKeys: ["idempotency_key"],
   },
   {
     componentName: "ReplyScanCandidate",

@@ -103,6 +103,7 @@ import {
   createDomainInputSchema,
   createdSmtpCredentialOutputSchema,
   createEventQueueInputSchema,
+  createFileFolderInputSchema,
   createInboxDraftInputSchema,
   createInboxReplyDraftInputSchema,
   createMailboxAliasInputSchema,
@@ -149,6 +150,10 @@ import {
   eventQueueEventsOutputSchema,
   eventQueueOutputSchema,
   eventQueuesOutputSchema,
+  fileByIdInputSchema,
+  fileDownloadOutputSchema,
+  fileOutputSchema,
+  filesOutputSchema,
   getBookingPageSlotsInputSchema,
   getByIdInputSchema,
   getCalendarEventInputSchema,
@@ -205,6 +210,7 @@ import {
   listDomainsInputSchema,
   listEventQueueEventsInputSchema,
   listEventQueuesInputSchema,
+  listFilesInputSchema,
   listInboxReplyDraftsInputSchema,
   listMailboxesInputSchema,
   listMailboxInboxMessagesInputSchema,
@@ -360,6 +366,7 @@ import {
   transactionalDomainsOutputSchema,
   transactionalSenderOutputSchema,
   transactionalSendersOutputSchema,
+  trashFileInputSchema,
   unsubscribeSubscriberInputSchema,
   updateAudienceDesignInputSchema,
   updateAudienceFeedInputSchema,
@@ -371,6 +378,7 @@ import {
   updateCalendarEventInputSchema,
   updateCustomerInputSchema,
   updateDomainInputSchema,
+  updateFileInputSchema,
   updateInboxDraftInputSchema,
   updateInboxMessageInputSchema,
   updateInboxReplyDraftInputSchema,
@@ -394,6 +402,7 @@ import {
   updateWelcomeSequenceInputSchema,
   updateWelcomeStepInputSchema,
   uploadDomainLogoInputSchema,
+  uploadFileInputSchema,
   uploadNewsletterAssetWithFileInputSchema,
   upsertCustomerInputSchema,
   verificationOutputSchema,
@@ -566,6 +575,10 @@ const SESSION_LIMITS: Readonly<Record<string, number>> = {
   shipmail_create_booking_page: 20,
   shipmail_update_booking_page: 20,
   shipmail_update_booking_settings: 20,
+  shipmail_create_file_folder: 50,
+  shipmail_update_file: 100,
+  shipmail_trash_file: 50,
+  shipmail_upload_file: 20,
   shipmail_delete_booking_page: 10,
   shipmail_create_booking_link: 20,
   shipmail_update_booking_link: 20,
@@ -7132,6 +7145,157 @@ export function registerTools(
             stripIdempotencyKey(args),
             mutationOptions(args),
           ),
+        })),
+    );
+  });
+
+  const filesScope =
+    "Drive over the API reaches the organization's Team space only, acting for the person behind the credential, who needs a seat. My Drive items answer not found.";
+
+  registerIfAllowed("shipmail_list_files", () => {
+    server.registerTool(
+      "shipmail_list_files",
+      {
+        title: "List Team Files",
+        description: `List the files and folders of one Team folder in Drive, folders first, then by name: ready items, and the caller's own uploads still pending. Omit folder_id for the Team root. ${filesScope}`,
+        inputSchema: listFilesInputSchema,
+        outputSchema: filesOutputSchema,
+        annotations: { readOnlyHint: true, openWorldHint: false },
+      },
+      async (args) =>
+        runTool("shipmail_list_files", filesOutputSchema, () => client.files.list(args)),
+    );
+  });
+
+  registerIfAllowed("shipmail_get_file", () => {
+    server.registerTool(
+      "shipmail_get_file",
+      {
+        title: "Get Team File",
+        description: `Fetch one Team file or folder by ID, including one in Trash. ${filesScope}`,
+        inputSchema: fileByIdInputSchema,
+        outputSchema: fileOutputSchema,
+        annotations: { readOnlyHint: true, openWorldHint: false },
+      },
+      async ({ id }) =>
+        runTool("shipmail_get_file", fileOutputSchema, async () => ({
+          file: await client.files.get(id),
+        })),
+    );
+  });
+
+  registerIfAllowed("shipmail_get_file_download_url", () => {
+    server.registerTool(
+      "shipmail_get_file_download_url",
+      {
+        title: "Get File Download URL",
+        description: `Get a URL that downloads a Team file for 5 minutes. Fetch it without the API key. ${filesScope}`,
+        inputSchema: fileByIdInputSchema,
+        outputSchema: fileDownloadOutputSchema,
+        annotations: { readOnlyHint: true, openWorldHint: false },
+      },
+      async ({ id }) =>
+        runTool("shipmail_get_file_download_url", fileDownloadOutputSchema, async () => ({
+          download: await client.files.getDownloadUrl(id),
+        })),
+    );
+  });
+
+  registerIfAllowed("shipmail_create_file_folder", () => {
+    server.registerTool(
+      "shipmail_create_file_folder",
+      {
+        title: "Create Team Folder",
+        description: `Create a folder in a Team folder, or at the Team root without parent_id. A name already used there gets a numbered suffix. Supply the same idempotency_key on the first call and every retry within 24 hours to avoid duplicate folders. ${filesScope}`,
+        inputSchema: createFileFolderInputSchema,
+        outputSchema: fileOutputSchema,
+        annotations: {
+          readOnlyHint: false,
+          destructiveHint: false,
+          idempotentHint: false,
+          openWorldHint: false,
+        },
+      },
+      async (args) =>
+        runTool("shipmail_create_file_folder", fileOutputSchema, async () => ({
+          file: await client.files.createFolder(
+            { name: args.name, parent_id: args.parent_id },
+            mutationOptions(args),
+          ),
+        })),
+    );
+  });
+
+  registerIfAllowed("shipmail_upload_file", () => {
+    server.registerTool(
+      "shipmail_upload_file",
+      {
+        title: "Upload File to Team",
+        description: `Upload a file of at most 2 MB, given as base64, into a Team folder or the Team root. The file counts against the organization's Drive storage. A name already used there gets a numbered suffix, so a retry after an unclear failure can make a second copy: list the folder first. Use the REST API or the SDKs for files up to 2 GB. ${filesScope}`,
+        inputSchema: uploadFileInputSchema,
+        outputSchema: fileOutputSchema,
+        annotations: {
+          readOnlyHint: false,
+          destructiveHint: false,
+          openWorldHint: false,
+        },
+      },
+      async (args) =>
+        runTool("shipmail_upload_file", fileOutputSchema, async () => ({
+          file: await client.files.upload({
+            name: args.name,
+            data: Buffer.from(args.content_base64, "base64"),
+            content_type: args.content_type,
+            parent_id: args.parent_id,
+          }),
+        })),
+    );
+  });
+
+  registerIfAllowed("shipmail_update_file", () => {
+    server.registerTool(
+      "shipmail_update_file",
+      {
+        title: "Rename or Move Team Item",
+        description: `Rename a Team file or folder, move it to another Team folder (parent_id null moves it to the Team root), or both. A name already used in the destination gets a numbered suffix. ${filesScope}`,
+        inputSchema: updateFileInputSchema,
+        outputSchema: fileOutputSchema,
+        annotations: {
+          readOnlyHint: false,
+          destructiveHint: true,
+          idempotentHint: true,
+          openWorldHint: false,
+        },
+      },
+      async (args) =>
+        runTool("shipmail_update_file", fileOutputSchema, async () => {
+          const params = {
+            ...(args.name === undefined ? {} : { name: args.name }),
+            ...(args.parent_id === undefined ? {} : { parent_id: args.parent_id }),
+          };
+          return { file: await client.files.update(args.id, params, mutationOptions(args)) };
+        }),
+    );
+  });
+
+  registerIfAllowed("shipmail_trash_file", () => {
+    server.registerTool(
+      "shipmail_trash_file",
+      {
+        title: "Move Team Item to Trash",
+        description: `Move a Team file or folder, with the folder's content, to Trash. Trash keeps items 30 days and a person can restore them in Drive; nothing is deleted for good. An item already in Trash is returned as it is. ${filesScope}`,
+        inputSchema: trashFileInputSchema,
+        outputSchema: fileOutputSchema,
+        annotations: {
+          readOnlyHint: false,
+          destructiveHint: true,
+          idempotentHint: true,
+          openWorldHint: false,
+        },
+      },
+      async (args) =>
+        runTool("shipmail_trash_file", fileOutputSchema, async () => ({
+          file: await client.files.trash(args.id, mutationOptions(args)),
         })),
     );
   });

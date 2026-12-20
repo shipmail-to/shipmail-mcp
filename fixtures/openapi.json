@@ -17614,6 +17614,668 @@
           }
         }
       }
+    },
+    "/files": {
+      "get": {
+        "operationId": "listFiles",
+        "tags": ["Files"],
+        "summary": "List Team files",
+        "description": "List the ready items of one Team folder, and the caller's own uploads that are still pending, folders first, then by name. Without folder_id, lists the Team root. Drive over the API reaches the organization's Team space only. It acts for the person behind the credential, the creator of the API key or the person who approved the connection, who must hold a seat. Items in a person's My Drive answer 404 like unknown ones. Resource-constrained keys are refused.",
+        "x-rate-limit-tier": "read",
+        "x-scope": "files:read",
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "oauth2": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "folder_id",
+            "in": "query",
+            "description": "A Team folder ID. Omit it for the Team root.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/Cursor"
+          },
+          {
+            "$ref": "#/components/parameters/Limit"
+          },
+          {
+            "$ref": "#/components/parameters/ShipmailOrganization"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "One page of the folder's items.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": ["data", "pagination"],
+                  "properties": {
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/FileItem"
+                      }
+                    },
+                    "pagination": {
+                      "$ref": "#/components/schemas/Pagination"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The person behind the credential has no seat, the key has no creator, or the connection was made with a mailbox sign-in.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFoundError"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimitError"
+          }
+        }
+      }
+    },
+    "/files/folders": {
+      "post": {
+        "operationId": "createFileFolder",
+        "tags": ["Files"],
+        "summary": "Create a Team folder",
+        "description": "Create a folder in a Team folder, or at the Team root without parent_id. A name already used in that folder gets a numbered suffix. Drive over the API reaches the organization's Team space only. It acts for the person behind the credential, the creator of the API key or the person who approved the connection, who must hold a seat. Items in a person's My Drive answer 404 like unknown ones. Resource-constrained keys are refused.",
+        "x-rate-limit-tier": "write",
+        "x-scope": "files:write",
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "oauth2": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ShipmailOrganization"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateFileFolderRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "The new folder.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FileItem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The person behind the credential has no seat, the key has no creator, or the connection was made with a mailbox sign-in.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFoundError"
+          },
+          "409": {
+            "$ref": "#/components/responses/ConflictError"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimitError"
+          }
+        }
+      }
+    },
+    "/files/{id}": {
+      "get": {
+        "operationId": "getFile",
+        "tags": ["Files"],
+        "summary": "Get a Team file or folder",
+        "description": "Retrieve one Team item, including one in Trash. Drive over the API reaches the organization's Team space only. It acts for the person behind the credential, the creator of the API key or the person who approved the connection, who must hold a seat. Items in a person's My Drive answer 404 like unknown ones. Resource-constrained keys are refused.",
+        "x-rate-limit-tier": "read",
+        "x-scope": "files:read",
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "oauth2": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/FileId"
+          },
+          {
+            "$ref": "#/components/parameters/ShipmailOrganization"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The item.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FileItem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The person behind the credential has no seat, the key has no creator, or the connection was made with a mailbox sign-in.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFoundError"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimitError"
+          }
+        }
+      },
+      "patch": {
+        "operationId": "updateFile",
+        "tags": ["Files"],
+        "summary": "Rename or move a Team item",
+        "description": "Rename the item, move it to another Team folder (parent_id null moves it to the Team root), or both. A name already used in the destination gets a numbered suffix. A folder cannot move into itself or its own subfolders. Drive over the API reaches the organization's Team space only. It acts for the person behind the credential, the creator of the API key or the person who approved the connection, who must hold a seat. Items in a person's My Drive answer 404 like unknown ones. Resource-constrained keys are refused.",
+        "x-rate-limit-tier": "write",
+        "x-scope": "files:write",
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "oauth2": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/FileId"
+          },
+          {
+            "$ref": "#/components/parameters/ShipmailOrganization"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateFileRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The updated item.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FileItem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The person behind the credential has no seat, the key has no creator, or the connection was made with a mailbox sign-in.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFoundError"
+          },
+          "409": {
+            "$ref": "#/components/responses/ConflictError"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimitError"
+          }
+        }
+      },
+      "delete": {
+        "operationId": "trashFile",
+        "tags": ["Files"],
+        "summary": "Move a Team item to Trash",
+        "description": "Move the item to Trash, with a folder's content. Trash keeps items 30 days, and they can be restored in Drive during that time. Nothing is deleted for good. An item already in Trash is returned as it is, so a retry succeeds. Drive over the API reaches the organization's Team space only. It acts for the person behind the credential, the creator of the API key or the person who approved the connection, who must hold a seat. Items in a person's My Drive answer 404 like unknown ones. Resource-constrained keys are refused.",
+        "x-rate-limit-tier": "write",
+        "x-scope": "files:write",
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "oauth2": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/FileId"
+          },
+          {
+            "$ref": "#/components/parameters/ShipmailOrganization"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The item, now with status trashed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FileItem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The person behind the credential has no seat, the key has no creator, or the connection was made with a mailbox sign-in.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFoundError"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimitError"
+          }
+        }
+      }
+    },
+    "/files/{id}/download": {
+      "get": {
+        "operationId": "getFileDownload",
+        "tags": ["Files"],
+        "summary": "Download a Team file",
+        "description": "Redirect (302) to a storage URL that downloads the file and expires after 5 minutes. Send the request without following the redirect, or with Accept: application/json, to get the URL in the body. Do not send the Authorization header to the storage URL. Drive over the API reaches the organization's Team space only. It acts for the person behind the credential, the creator of the API key or the person who approved the connection, who must hold a seat. Items in a person's My Drive answer 404 like unknown ones. Resource-constrained keys are refused.",
+        "x-rate-limit-tier": "read",
+        "x-scope": "files:read",
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "oauth2": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/FileId"
+          },
+          {
+            "$ref": "#/components/parameters/ShipmailOrganization"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The download URL, for a request with Accept: application/json.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FileDownload"
+                }
+              }
+            }
+          },
+          "302": {
+            "description": "Redirect to the download URL. The body holds the same URL.",
+            "headers": {
+              "Location": {
+                "description": "The download URL.",
+                "schema": {
+                  "type": "string",
+                  "format": "uri"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FileDownload"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The person behind the credential has no seat, the key has no creator, the connection was made with a mailbox sign-in, or Drive is locked during an abuse review.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFoundError"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimitError"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailableError"
+          }
+        }
+      }
+    },
+    "/files/uploads": {
+      "post": {
+        "operationId": "createFileUpload",
+        "tags": ["Files"],
+        "summary": "Start a file upload",
+        "description": "Start uploading a file of up to 2 GB into a Team folder. The response gives the part size and count. For each part, call POST /files/uploads/{id}/parts with its MD5, PUT the part's bytes to the returned URL with the returned headers, then call POST /files/uploads/{id}/complete. The declared size counts against the organization's Drive storage from the start, and an upload not completed within 6 hours of its last signed part expires. A name already used in the folder gets a numbered suffix. Drive over the API reaches the organization's Team space only. It acts for the person behind the credential, the creator of the API key or the person who approved the connection, who must hold a seat. Items in a person's My Drive answer 404 like unknown ones. Resource-constrained keys are refused.",
+        "x-rate-limit-tier": "write",
+        "x-scope": "files:write",
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "oauth2": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ShipmailOrganization"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateFileUploadRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "The upload and its pending item.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FileUpload"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The person behind the credential has no seat, the key has no creator, the connection was made with a mailbox sign-in, or uploads are blocked during an abuse review. The organization may also have reached its Drive storage or item limit, or the person may have reached the pending upload limit (type quota_exceeded).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFoundError"
+          },
+          "409": {
+            "$ref": "#/components/responses/ConflictError"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimitError"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailableError"
+          }
+        }
+      }
+    },
+    "/files/uploads/{id}": {
+      "delete": {
+        "operationId": "cancelFileUpload",
+        "tags": ["Files"],
+        "summary": "Cancel a file upload",
+        "description": "Cancel an upload that is not complete: its pending item goes at once, and the stored parts are deleted. A completed upload is left as it is; move it to Trash with DELETE /files/{id}. Only the person who started an upload can cancel it: another person's pending upload answers 404. Drive over the API reaches the organization's Team space only. It acts for the person behind the credential, the creator of the API key or the person who approved the connection, who must hold a seat. Items in a person's My Drive answer 404 like unknown ones. Resource-constrained keys are refused.",
+        "x-rate-limit-tier": "write",
+        "x-scope": "files:write",
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "oauth2": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/FileId"
+          },
+          {
+            "$ref": "#/components/parameters/ShipmailOrganization"
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "The upload is cancelled, or was already complete."
+          },
+          "403": {
+            "description": "The person behind the credential has no seat, the key has no creator, or the connection was made with a mailbox sign-in.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFoundError"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimitError"
+          }
+        }
+      }
+    },
+    "/files/uploads/{id}/parts": {
+      "post": {
+        "operationId": "signFileUploadPart",
+        "tags": ["Files"],
+        "summary": "Sign an upload part",
+        "description": "Return a URL, valid 15 minutes, to PUT one part. Every part is part_size_bytes long except the last, which holds the rest. The URL is signed for the part's exact length and the base64 MD5 of its bytes: send the returned headers with the PUT, and storage refuses other bytes. Before completion starts, signing a part again replaces its MD5. Once completion accepts the part list, retries must use the same bytes. For a pending upload that has not expired, a different MD5 returns 422. Cancel and restart the upload to change the file. Each successful call renews the upload's 6 hours. Idempotency-Key is ignored, and each successful call signs a new URL, because a replayed URL could have expired. Only the credential's person can sign parts of an upload they started. Drive over the API reaches the organization's Team space only. It acts for the person behind the credential, the creator of the API key or the person who approved the connection, who must hold a seat. Items in a person's My Drive answer 404 like unknown ones. Resource-constrained keys are refused.",
+        "x-rate-limit-tier": "write",
+        "x-scope": "files:write",
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "oauth2": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/FileId"
+          },
+          {
+            "$ref": "#/components/parameters/ShipmailOrganization"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SignFileUploadPartRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The part's upload URL.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FileUploadPart"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The person behind the credential has no seat, the key has no creator, the connection was made with a mailbox sign-in, or Drive is locked during an abuse review.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFoundError"
+          },
+          "409": {
+            "$ref": "#/components/responses/ConflictError"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimitError"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailableError"
+          }
+        }
+      }
+    },
+    "/files/uploads/{id}/complete": {
+      "post": {
+        "operationId": "completeFileUpload",
+        "tags": ["Files"],
+        "summary": "Complete a file upload",
+        "description": "Complete the upload once every part is stored with the MD5 it was signed for, and return the ready item. A missing part or an expired upload returns 409, and a part whose bytes do not match its MD5 returns 422. A retry of a completed upload returns the same item. Drive over the API reaches the organization's Team space only. It acts for the person behind the credential, the creator of the API key or the person who approved the connection, who must hold a seat. Items in a person's My Drive answer 404 like unknown ones. Resource-constrained keys are refused.",
+        "x-rate-limit-tier": "write",
+        "x-scope": "files:write",
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "oauth2": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/FileId"
+          },
+          {
+            "$ref": "#/components/parameters/ShipmailOrganization"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The ready item.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FileItem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The person behind the credential has no seat, the key has no creator, the connection was made with a mailbox sign-in, or Drive is locked during an abuse review.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFoundError"
+          },
+          "409": {
+            "$ref": "#/components/responses/ConflictError"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimitError"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailableError"
+          }
+        }
+      }
     }
   },
   "webhooks": {
@@ -17865,6 +18527,16 @@
         "description": "Event queue ID (`evq_...`).",
         "schema": {
           "type": "string"
+        }
+      },
+      "FileId": {
+        "name": "id",
+        "in": "path",
+        "required": true,
+        "description": "A Team item ID (dri_ prefix).",
+        "schema": {
+          "type": "string",
+          "pattern": "^dri_[0-9A-Za-z]{10,40}$"
         }
       }
     },
@@ -34504,6 +35176,250 @@
           "ends_at"
         ],
         "additionalProperties": false
+      },
+      "FileItem": {
+        "type": "object",
+        "required": [
+          "object",
+          "id",
+          "kind",
+          "name",
+          "parent_id",
+          "status",
+          "size_bytes",
+          "content_type",
+          "child_count",
+          "created_at",
+          "updated_at",
+          "trashed_at",
+          "updated_by"
+        ],
+        "properties": {
+          "object": {
+            "type": "string",
+            "const": "file_item"
+          },
+          "id": {
+            "type": "string",
+            "description": "Item ID, with the dri_ prefix."
+          },
+          "kind": {
+            "type": "string",
+            "enum": ["file", "folder"]
+          },
+          "name": {
+            "type": "string"
+          },
+          "parent_id": {
+            "type": ["string", "null"],
+            "description": "The folder that holds the item. Null at the Team root."
+          },
+          "status": {
+            "type": "string",
+            "enum": ["pending", "ready", "trashed"],
+            "description": "pending while an upload runs, ready when it can be used, trashed in Trash."
+          },
+          "size_bytes": {
+            "type": "integer",
+            "description": "The file's size. 0 for a folder."
+          },
+          "content_type": {
+            "type": ["string", "null"],
+            "description": "The file's media type. Null for a folder."
+          },
+          "child_count": {
+            "type": ["integer", "null"],
+            "description": "A folder's ready items, one level down. Null for a file."
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "trashed_at": {
+            "type": ["string", "null"],
+            "format": "date-time",
+            "description": "When the item went to Trash. Null otherwise."
+          },
+          "updated_by": {
+            "type": ["object", "null"],
+            "required": ["user_id", "name"],
+            "description": "The person who last changed the item.",
+            "properties": {
+              "user_id": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              }
+            }
+          }
+        }
+      },
+      "FileUpload": {
+        "type": "object",
+        "required": ["object", "id", "item", "part_size_bytes", "part_count", "expires_at"],
+        "properties": {
+          "object": {
+            "type": "string",
+            "const": "file_upload"
+          },
+          "id": {
+            "type": "string",
+            "description": "The upload ID, which is also the pending item's ID."
+          },
+          "item": {
+            "$ref": "#/components/schemas/FileItem"
+          },
+          "part_size_bytes": {
+            "type": "integer",
+            "description": "The length of every part except the last."
+          },
+          "part_count": {
+            "type": "integer",
+            "description": "The number of parts. 1 for an empty file."
+          },
+          "expires_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When the upload expires unless another part is signed."
+          }
+        }
+      },
+      "FileUploadPart": {
+        "type": "object",
+        "required": ["object", "part_number", "method", "url", "size_bytes", "headers"],
+        "properties": {
+          "object": {
+            "type": "string",
+            "const": "file_upload_part"
+          },
+          "part_number": {
+            "type": "integer"
+          },
+          "method": {
+            "type": "string",
+            "const": "PUT"
+          },
+          "url": {
+            "type": "string",
+            "format": "uri",
+            "description": "Storage URL for the part, valid 15 minutes. Send no Authorization header to it."
+          },
+          "size_bytes": {
+            "type": "integer",
+            "description": "The exact length the PUT must have."
+          },
+          "headers": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "Headers to send with the PUT, as the signature covers them."
+          }
+        }
+      },
+      "FileDownload": {
+        "type": "object",
+        "required": ["object", "url", "expires_at"],
+        "properties": {
+          "object": {
+            "type": "string",
+            "const": "file_download"
+          },
+          "url": {
+            "type": "string",
+            "format": "uri",
+            "description": "Storage URL that downloads the file. Send no Authorization header to it."
+          },
+          "expires_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "CreateFileFolderRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name"],
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 255,
+            "description": "Item name. Leading and trailing spaces are removed; a slash, a control character, . and .. are refused."
+          },
+          "parent_id": {
+            "type": ["string", "null"],
+            "description": "A Team folder ID. Null or omitted means the Team root."
+          }
+        }
+      },
+      "UpdateFileRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "minProperties": 1,
+        "description": "Send name, parent_id, or both.",
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 255,
+            "description": "Item name. Leading and trailing spaces are removed; a slash, a control character, . and .. are refused."
+          },
+          "parent_id": {
+            "type": ["string", "null"],
+            "description": "The Team folder to move the item into. Null moves it to the Team root; omit it to leave the item where it is."
+          }
+        }
+      },
+      "CreateFileUploadRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name", "size_bytes"],
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 255,
+            "description": "Item name. Leading and trailing spaces are removed; a slash, a control character, . and .. are refused."
+          },
+          "size_bytes": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 2147483648,
+            "description": "The file's exact size, up to 2 GB."
+          },
+          "content_type": {
+            "type": ["string", "null"],
+            "maxLength": 255,
+            "description": "The file's media type. Defaults to application/octet-stream."
+          },
+          "parent_id": {
+            "type": ["string", "null"],
+            "description": "A Team folder ID. Null or omitted means the Team root."
+          }
+        }
+      },
+      "SignFileUploadPartRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["part_number", "content_md5"],
+        "properties": {
+          "part_number": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 10000
+          },
+          "content_md5": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9+/]{22}==$",
+            "description": "The base64 MD5 of the part's bytes."
+          }
+        }
       }
     },
     "responses": {
@@ -34724,6 +35640,10 @@
     {
       "name": "Customers",
       "description": "Customers, their reply times, notes and fields."
+    },
+    {
+      "name": "Files",
+      "description": "Team files and folders in Drive: list, upload, download, rename, move and trash."
     }
   ]
 }

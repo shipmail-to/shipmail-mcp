@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.9.20 (2026-12-20)
+
+
+### Bug Fixes
+
+* **mcp:** keep releases from bumping the Claude plugin version
+
 ## 0.9.19 (2026-12-19)
 
 
