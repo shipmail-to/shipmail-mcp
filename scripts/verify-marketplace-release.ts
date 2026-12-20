@@ -171,7 +171,16 @@ async function verifySmithery(): Promise<void> {
   throw lastError;
 }
 
-await Promise.all([verifyRegistry(), verifySmithery()]);
-console.log(
-  `Verified ${SERVER_NAME}@${packageMetadata.version} in the MCP Registry and ${SMITHERY_NAME} on Smithery.`,
-);
+// The workflow sets SKIP_SMITHERY when the Smithery publish failed, so a Smithery outage does not
+// block the GitHub release.
+if (process.env.SKIP_SMITHERY) {
+  await verifyRegistry();
+  console.log(
+    `::warning title=Smithery not verified::Smithery publish failed; verified ${SERVER_NAME}@${packageMetadata.version} in the MCP Registry only.`,
+  );
+} else {
+  await Promise.all([verifyRegistry(), verifySmithery()]);
+  console.log(
+    `Verified ${SERVER_NAME}@${packageMetadata.version} in the MCP Registry and ${SMITHERY_NAME} on Smithery.`,
+  );
+}

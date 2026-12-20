@@ -127,14 +127,20 @@ jobs:
             sleep "$retry_delay_seconds"
           done
 
+      # A Smithery outage must not block the GitHub release. The step still shows as failed, and the
+      # verification below skips Smithery with a warning.
       - name: Publish hosted server to Smithery
+        id: smithery
         if: ${{ github.event_name == 'push' || !inputs.dry_run }}
+        continue-on-error: true
         env:
           SMITHERY_API_KEY: ${{ secrets.SMITHERY_API_KEY }}
         run: bunx --bun smithery@latest --json mcp publish "https://shipmail.to/api/mcp" -n shipmail-to/shipmail-mcp
 
       - name: Verify marketplace release
         if: ${{ github.event_name == 'push' || !inputs.dry_run }}
+        env:
+          SKIP_SMITHERY: ${{ steps.smithery.outcome == 'failure' && '1' || '' }}
         run: bun scripts/verify-marketplace-release.ts
 
       - name: Create GitHub release
@@ -147,6 +153,8 @@ jobs:
             echo "::notice title=Release exists::v${version} already has a GitHub release."
             exit 0
           fi
+          # npm publish runs prepack, whose tsup build cleans dist and deletes the MCPB built above.
+          bun run build:mcpb
           awk -v heading="## ${version} " 'index($0, heading) == 1 { found = 1; next } found && /^## / { exit } found' \
             CHANGELOG.md > release-notes.md
           gh release create "v${version}" dist/shipmail-mcp.mcpb \
