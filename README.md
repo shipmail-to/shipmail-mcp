@@ -1,5 +1,7 @@
 # Shipmail MCP Server
 
+[![Indexed on TensorBlock MCP Index](https://mcp-index.tensorblock.co/v1/servers/github-shipmail-to-shipmail-mcp-02e1342a/badge.svg)](https://www.tensorblock.co/mcp/servers/github-shipmail-to-shipmail-mcp-02e1342a)
+
 [![npm version](https://img.shields.io/npm/v/shipmail-mcp.svg)](https://www.npmjs.com/package/shipmail-mcp)
 [![npm downloads](https://img.shields.io/npm/dm/shipmail-mcp.svg)](https://www.npmjs.com/package/shipmail-mcp)
 [![node](https://img.shields.io/node/v/shipmail-mcp.svg)](https://www.npmjs.com/package/shipmail-mcp)
