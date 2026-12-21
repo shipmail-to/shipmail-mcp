@@ -6045,6 +6045,8 @@ export const bookingPageSchema = z.object({
   buffer_minutes: z.number(),
   minimum_notice_minutes: z.number(),
   max_advance_days: z.number(),
+  last_bookable_date: z.iso.date().nullable(),
+  redirect_url: z.string().nullable(),
   conferencing_provider: z.enum(CONFERENCING_PROVIDER_IDS).nullable(),
   active: z.boolean(),
   notify_host: z.boolean(),
@@ -6292,16 +6294,14 @@ export const bookingPageByIdInputSchema = z.object({ id: idSchema });
 export const getBookingPageSlotsInputSchema = z.object({
   id: idSchema,
   from: utcInstantSchema.optional().describe("Defaults to now."),
-  to: utcInstantSchema
-    .optional()
-    .describe("Defaults to the end of the booking horizon. At most 62 days after from."),
+  to: utcInstantSchema.optional().describe("Default horizon end. Max 62 days from start."),
   duration: z
     .number()
     .int()
     .min(5)
     .max(480)
     .optional()
-    .describe("A length the page offers. Defaults to duration_minutes."),
+    .describe("Offered length. Default duration_minutes."),
 });
 
 const bookingSlugSchema = z
@@ -6317,18 +6317,16 @@ const bookingPageQuestionInputSchema = z.object({
     .max(40)
     .regex(/^[A-Za-z0-9_-]+$/, "Question id must be 1-40 characters of [A-Za-z0-9_-].")
     .optional()
-    .describe("Omit for a new question."),
+    .describe("Omit if new."),
   label: noControlString(120, "label").min(1),
-  type: z
-    .enum(BOOKING_PAGE_QUESTION_TYPES)
-    .describe("text (500 characters), long_text (2000) or phone."),
-  required: z.boolean().optional().describe("Default false."),
+  type: z.enum(BOOKING_PAGE_QUESTION_TYPES).describe("text 500 chars, long_text 2000."),
+  required: z.boolean().optional(),
 });
 
 const minuteOfDaySchema = z.number().int().min(0).max(1440);
 
 const bookingPageTimeIntervalInputSchema = z.object({
-  start_minutes: minuteOfDaySchema.max(1439).describe("Minutes after midnight."),
+  start_minutes: minuteOfDaySchema.max(1439),
   end_minutes: minuteOfDaySchema.min(1),
 });
 
@@ -6337,7 +6335,7 @@ const bookingPageSchedulingInputShape = {
   weekly_hours: z
     .array(
       bookingPageTimeIntervalInputSchema.extend({
-        day: z.number().int().min(0).max(6).describe("0 = Sunday."),
+        day: z.number().int().min(0).max(6),
       }),
     )
     .nullish(),
@@ -6364,28 +6362,41 @@ const bookingPageSchedulingInputShape = {
   follow_up_message: z.string().max(2000).nullish().describe("Up to 2000 characters."),
 };
 
+const bookingPageDestinationAndDate = {
+  last_bookable_date: z.iso
+    .date()
+    .nullish()
+    .describe("Inclusive YYYY-MM-DD in the page time zone. Null clears."),
+  redirect_url: z
+    .url({ protocol: /^https$/ })
+    .max(2048)
+    .nullish()
+    .describe("HTTPS redirect after booking (paid plan or trial). Null shows confirmation."),
+};
+
 const describedBookingPageSchedulingInputShape = {
+  ...bookingPageDestinationAndDate,
   ...bookingPageSchedulingInputShape,
   duration_options: bookingPageSchedulingInputShape.duration_options.describe(
-    "Unique lengths visitors can choose; must include duration_minutes. [] offers duration_minutes only.",
+    "Unique lengths, must include duration_minutes. [] offers only the default.",
   ),
   weekly_hours: bookingPageSchedulingInputShape.weekly_hours.describe(
-    "Up to 4 non-overlapping intervals per day. Wins over availability_days and the window fields.",
+    "Overrides the window. Up to 4 non-overlapping intervals per day. Sunday=0.",
   ),
   date_overrides: bookingPageSchedulingInputShape.date_overrides.describe(
-    "Replaces every override; [] clears them. Dates in the page's timezone. Empty intervals closes those dates; otherwise they replace that day's weekly hours. No overlaps; span at most 366 days.",
+    "Replaces every override. Page time zone, no overlaps, up to 366 days each. Empty intervals close dates. [] clears all.",
   ),
   max_bookings_per_day: bookingPageSchedulingInputShape.max_bookings_per_day.describe(
-    "In the page's timezone. null: no cap.",
+    "Page time zone. Null removes cap.",
   ),
   max_bookings_per_week: bookingPageSchedulingInputShape.max_bookings_per_week.describe(
-    "Monday to Sunday. null: no cap.",
+    "Monday to Sunday. Null removes cap.",
   ),
   reminder_minutes_before: bookingPageSchedulingInputShape.reminder_minutes_before.describe(
-    "Up to 3 distinct offsets of 5 to 10080 minutes before the start. [] or null turns reminders off.",
+    "Distinct offsets. [] or null turns reminders off.",
   ),
   follow_up_minutes_after: bookingPageSchedulingInputShape.follow_up_minutes_after.describe(
-    "Emails the booker this long after the end: 60 or 1440. Requires a saved or supplied follow_up_message. null turns it off.",
+    "Email the visitor after the meeting. Needs a saved or supplied follow_up_message. Null turns it off.",
   ),
 } as const;
 
@@ -6393,32 +6404,17 @@ export const createBookingPageInputSchema = z.object({
   name: noControlString(120, "name").min(1),
   mailbox: mailboxAddressInputSchema,
   slug: bookingSlugSchema,
-  duration_minutes: z.number().int().min(5).max(480).describe("Default meeting length."),
+  duration_minutes: z.number().int().min(5).max(480),
   availability_days: z
     .array(z.number().int().min(0).max(6))
     .min(1)
     .max(7)
     .optional()
-    .describe("Required without weekly_hours. 0 = Sunday."),
-  window_start_minutes: z
-    .number()
-    .int()
-    .min(0)
-    .max(1440)
-    .optional()
-    .describe("Required without weekly_hours."),
-  window_end_minutes: z
-    .number()
-    .int()
-    .min(0)
-    .max(1440)
-    .optional()
-    .describe("Required without weekly_hours."),
+    .describe("Sunday=0."),
+  window_start_minutes: z.number().int().min(0).max(1440).optional(),
+  window_end_minutes: z.number().int().min(0).max(1440).optional(),
   timezone: ianaTimeZoneSchema,
-  lock_timezone: z
-    .boolean()
-    .optional()
-    .describe("Show times in the page's timezone, not the visitor's."),
+  lock_timezone: z.boolean().optional().describe("Enforce page timezone."),
   description: noControlString(2000, "description").nullish(),
   buffer_minutes: z.number().int().min(0).max(240).optional(),
   minimum_notice_minutes: z.number().int().min(0).optional(),
@@ -6426,24 +6422,23 @@ export const createBookingPageInputSchema = z.object({
   conferencing_provider: z
     .enum(CONFERENCING_PROVIDER_IDS)
     .nullish()
-    .describe("Must be connected to the mailbox."),
+    .describe("Connect to mailbox first."),
   active: z.boolean().optional(),
-  notify_host: z
-    .boolean()
-    .optional()
-    .describe("Email the mailbox when a visitor books, reschedules or cancels. Default true."),
+  notify_host: z.boolean().optional().describe("Email booking changes. Default true."),
   require_email_verification: z
     .boolean()
     .optional()
-    .describe(
-      "Visitors confirm an emailed 6-digit code before booking. Covers the page and its one-off links. Default false.",
-    ),
-  questions: z
-    .array(bookingPageQuestionInputSchema)
-    .max(10)
-    .optional()
-    .describe("Extra questions after name and email."),
+    .describe("Email code for page and one-off links. Default false."),
+  questions: z.array(bookingPageQuestionInputSchema).max(10).optional(),
   ...describedBookingPageSchedulingInputShape,
+  idempotency_key: idempotencyKeySchema,
+});
+
+export const duplicateBookingPageInputSchema = z.strictObject({
+  id: idSchema,
+  name: noControlString(120, "name").min(1).optional(),
+  slug: bookingSlugSchema.optional(),
+  ...bookingPageDestinationAndDate,
   idempotency_key: idempotencyKeySchema,
 });
 
@@ -6465,7 +6460,7 @@ export const updateBookingPageInputSchema = z.object({
   conferencing_provider: z
     .enum(CONFERENCING_PROVIDER_IDS)
     .nullish()
-    .describe("Must be connected to the mailbox."),
+    .describe("Connect to mailbox first."),
   active: z.boolean().optional(),
   notify_host: z.boolean().optional(),
   require_email_verification: z.boolean().optional(),
@@ -6473,7 +6468,7 @@ export const updateBookingPageInputSchema = z.object({
     .array(bookingPageQuestionInputSchema)
     .max(10)
     .optional()
-    .describe("Replaces the whole list. Keep a question's id to keep it; [] removes all."),
+    .describe("Keep existing question IDs. [] clears all."),
   ...describedBookingPageSchedulingInputShape,
   idempotency_key: idempotencyKeySchema,
 });

@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.9.21 (2026-12-21)
+
+
+### Features
+
+* duplicate booking pages and expose end dates and redirects in the API
+
 ## 0.9.20 (2026-12-20)
 
 

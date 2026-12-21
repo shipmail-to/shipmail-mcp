@@ -343,6 +343,8 @@ describe("booking page schemas", () => {
       buffer_minutes: 0,
       minimum_notice_minutes: 0,
       max_advance_days: 30,
+      last_bookable_date: "2027-01-05",
+      redirect_url: "https://example.com/thanks",
       conferencing_provider: "zoom",
       active: true,
       notify_host: true,

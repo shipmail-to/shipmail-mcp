@@ -146,6 +146,7 @@ import {
   domainOutputSchema,
   domainSearchOutputSchema,
   domainsOutputSchema,
+  duplicateBookingPageInputSchema,
   eventQueueAckOutputSchema,
   eventQueueEventsOutputSchema,
   eventQueueOutputSchema,
@@ -573,6 +574,7 @@ const SESSION_LIMITS: Readonly<Record<string, number>> = {
   shipmail_update_newsletter_sender_identity: 20,
   shipmail_delete_newsletter_sender_identity: 10,
   shipmail_create_booking_page: 20,
+  shipmail_duplicate_booking_page: 20,
   shipmail_update_booking_page: 20,
   shipmail_update_booking_settings: 20,
   shipmail_create_file_folder: 50,
@@ -7354,8 +7356,7 @@ export function registerTools(
       "shipmail_get_booking_page_slots",
       {
         title: "Get Booking Page Slots",
-        description:
-          "A booking page's open slots as UTC instants. Use this, not calendar availability, for a booking page.",
+        description: "Open slots under booking page rules, in UTC.",
         inputSchema: getBookingPageSlotsInputSchema,
         outputSchema: bookingPageSlotsOutputSchema,
         annotations: { readOnlyHint: true, openWorldHint: false },
@@ -7372,7 +7373,8 @@ export function registerTools(
       "shipmail_create_booking_page",
       {
         title: "Create Booking Page",
-        description: "Create a booking page for one mailbox.",
+        description:
+          "Provide weekly_hours or supply availability_days with both window fields. Use minutes from midnight.",
         inputSchema: createBookingPageInputSchema,
         outputSchema: bookingPageOutputSchema,
         annotations: {
@@ -7392,13 +7394,39 @@ export function registerTools(
     );
   });
 
+  registerIfAllowed("shipmail_duplicate_booking_page", () => {
+    server.registerTool(
+      "shipmail_duplicate_booking_page",
+      {
+        title: "Duplicate Booking Page",
+        description:
+          "Create a paused copy on the same mailbox. Name and slug are generated if omitted. Other settings carry over unless overridden.",
+        inputSchema: duplicateBookingPageInputSchema,
+        outputSchema: bookingPageOutputSchema,
+        annotations: {
+          readOnlyHint: false,
+          destructiveHint: false,
+          idempotentHint: false,
+          openWorldHint: false,
+        },
+      },
+      async (args) =>
+        runTool("shipmail_duplicate_booking_page", bookingPageOutputSchema, async () => {
+          const { id, idempotency_key: _key, ...params } = args;
+          return {
+            booking_page: await client.bookingPages.duplicate(id, params, mutationOptions(args)),
+          };
+        }),
+    );
+  });
+
   registerIfAllowed("shipmail_update_booking_page", () => {
     server.registerTool(
       "shipmail_update_booking_page",
       {
         title: "Update Booking Page",
         description:
-          "Update a booking page with at least one field. List fields replace the whole list. null turns off conferencing, a limit or an email field.",
+          "Update at least one field. Arrays replace existing lists. Use minutes from midnight. Null clears optional settings.",
         inputSchema: updateBookingPageInputSchema,
         outputSchema: bookingPageOutputSchema,
         annotations: {

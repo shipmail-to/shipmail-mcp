@@ -1031,6 +1031,9 @@
               }
             }
           },
+          "403": {
+            "$ref": "#/components/responses/AuthorizationError"
+          },
           "404": {
             "$ref": "#/components/responses/NotFoundError"
           },
@@ -1231,6 +1234,9 @@
                 }
               }
             }
+          },
+          "403": {
+            "$ref": "#/components/responses/AuthorizationError"
           },
           "404": {
             "$ref": "#/components/responses/NotFoundError"
@@ -18276,6 +18282,75 @@
           }
         }
       }
+    },
+    "/booking-pages/{id}/duplicate": {
+      "post": {
+        "operationId": "duplicateBookingPage",
+        "summary": "Duplicate a booking page",
+        "tags": ["Booking Pages"],
+        "x-rate-limit-tier": "write",
+        "x-scope": "booking_pages:write",
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "oauth2": ["booking_pages:write"]
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DuplicateBookingPageRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Paused booking page created.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BookingPage"
+                }
+              }
+            }
+          },
+          "403": {
+            "$ref": "#/components/responses/AuthorizationError"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFoundError"
+          },
+          "409": {
+            "$ref": "#/components/responses/ConflictError"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimitError"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "Booking page ID.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/ShipmailOrganization"
+          }
+        ],
+        "description": "Copy all settings to a paused page on the same mailbox. The copy has a new ID and no bookings. By default Shipmail generates a name and a free slug. Omit the date and redirect to copy them or send null to clear either."
+      }
     }
   },
   "webhooks": {
@@ -19838,7 +19913,9 @@
           "follow_up_minutes_after",
           "follow_up_message",
           "created_at",
-          "updated_at"
+          "updated_at",
+          "last_bookable_date",
+          "redirect_url"
         ],
         "properties": {
           "object": {
@@ -19992,6 +20069,18 @@
             "maxItems": 3,
             "uniqueItems": true,
             "description": "All reminder offsets in configured order."
+          },
+          "last_bookable_date": {
+            "type": ["string", "null"],
+            "format": "date",
+            "description": "Inclusive last day in the page time zone. The rolling max_advance_days limit still applies. Null removes the fixed end date."
+          },
+          "redirect_url": {
+            "type": ["string", "null"],
+            "format": "uri",
+            "maxLength": 2048,
+            "pattern": "^[Hh][Tt][Tt][Pp][Ss]://",
+            "description": "HTTPS destination after a successful booking. Requires a paid plan or trial. Null selects the Shipmail confirmation page."
           }
         }
       },
@@ -20396,6 +20485,18 @@
             "maxLength": 2000,
             "description": "The follow-up email's text. Required when follow_up_minutes_after is set.",
             "default": null
+          },
+          "last_bookable_date": {
+            "type": ["string", "null"],
+            "format": "date",
+            "description": "Inclusive last day in the page time zone. The rolling max_advance_days limit still applies. Null removes the fixed end date."
+          },
+          "redirect_url": {
+            "type": ["string", "null"],
+            "format": "uri",
+            "maxLength": 2048,
+            "pattern": "^[Hh][Tt][Tt][Pp][Ss]://",
+            "description": "HTTPS destination after a successful booking. Requires a paid plan or trial. Null selects the Shipmail confirmation page."
           }
         }
       },
@@ -20635,6 +20736,18 @@
             "type": ["string", "null"],
             "maxLength": 2000,
             "description": "The follow-up email's text. Required when follow_up_minutes_after is set."
+          },
+          "last_bookable_date": {
+            "type": ["string", "null"],
+            "format": "date",
+            "description": "Inclusive last day in the page time zone. The rolling max_advance_days limit still applies. Null removes the fixed end date."
+          },
+          "redirect_url": {
+            "type": ["string", "null"],
+            "format": "uri",
+            "maxLength": 2048,
+            "pattern": "^[Hh][Tt][Tt][Pp][Ss]://",
+            "description": "HTTPS destination after a successful booking. Requires a paid plan or trial. Null selects the Shipmail confirmation page."
           }
         }
       },
@@ -35418,6 +35531,32 @@
             "type": "string",
             "pattern": "^[A-Za-z0-9+/]{22}==$",
             "description": "The base64 MD5 of the part's bytes."
+          }
+        }
+      },
+      "DuplicateBookingPageRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "type": "string",
+            "maxLength": 120
+          },
+          "slug": {
+            "type": "string",
+            "description": "URL slug, lowercase letters, numbers, and hyphens."
+          },
+          "last_bookable_date": {
+            "type": ["string", "null"],
+            "format": "date",
+            "description": "Inclusive last day in the page time zone. The rolling max_advance_days limit still applies. Null removes the fixed end date."
+          },
+          "redirect_url": {
+            "type": ["string", "null"],
+            "format": "uri",
+            "maxLength": 2048,
+            "pattern": "^[Hh][Tt][Tt][Pp][Ss]://",
+            "description": "HTTPS destination after a successful booking. Requires a paid plan or trial. Null selects the Shipmail confirmation page."
           }
         }
       }

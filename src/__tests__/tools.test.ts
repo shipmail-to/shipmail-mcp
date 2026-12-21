@@ -260,6 +260,7 @@ describe("registerTools", () => {
       "shipmail_get_booking_page",
       "shipmail_get_booking_page_slots",
       "shipmail_create_booking_page",
+      "shipmail_duplicate_booking_page",
       "shipmail_update_booking_page",
       "shipmail_delete_booking_page",
       "shipmail_list_booking_links",

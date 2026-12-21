@@ -146,6 +146,7 @@ describe("MCP transport capability derivation", () => {
       ["shipmail_resume_newsletter", true, true],
       ["shipmail_add_subscriber", true, true],
       ["shipmail_create_booking_page", false, true],
+      ["shipmail_duplicate_booking_page", false, true],
       ["shipmail_create_mailbox_folder", false, false],
       ["shipmail_create_audience_segment", false, false],
     ];
