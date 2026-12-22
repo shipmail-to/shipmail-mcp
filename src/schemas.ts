@@ -1943,9 +1943,6 @@ export const mailboxDeliveryRoutingOutputSchema = z.object({
   delivery_routing: mailboxDeliveryRoutingSchema,
 });
 export const mailboxExportOutputSchema = z.object({ export: mailboxExportSchema });
-export const mailboxAppPasswordOutputSchema = z.object({
-  app_password: mailboxAppPasswordSchema,
-});
 export const createdMailboxAppPasswordOutputSchema = z.object({
   app_password: createdMailboxAppPasswordSchema,
 });
@@ -1987,7 +1984,6 @@ export const mailboxFoldersOutputSchema = z.object({ folders: mailboxFoldersSche
 export const mailboxRulesOutputSchema = z.object({ rules: mailboxRulesSchema });
 export const mailboxRuleOutputSchema = z.object({ rule: mailboxRuleSchema });
 export const mailboxIdentitiesOutputSchema = z.object({ identities: mailboxIdentitiesSchema });
-export const inboxMessagesOutputSchema = z.object({ inbox_messages: inboxMessagesSchema });
 export const inboxMessageSummariesOutputSchema = z.object({
   inbox_messages: inboxMessageSummariesSchema,
 });
@@ -2831,7 +2827,7 @@ export const updateInboxThreadAttentionInputSchema = z
     expected_version: z
       .number()
       .int()
-      .min(1)
+      .min(0)
       .optional()
       .describe("Required with done, track_reply or follow_up_at."),
     idempotency_key: idempotencyKeySchema,
@@ -2942,7 +2938,7 @@ export const createInboxReplyDraftInputSchema = z
       .boolean()
       .default(false)
       .describe("true quotes the earlier message below your text when sent."),
-    expected_version: z.number().int().min(1),
+    expected_version: z.number().int().min(0),
     staged_attachment_ids: z
       .array(z.string().regex(/^sat_[0-9a-z]+$/, "Invalid staged attachment ID."))
       .max(20)
@@ -6049,6 +6045,7 @@ export const bookingPageSchema = z.object({
   redirect_url: z.string().nullable(),
   conferencing_provider: z.enum(CONFERENCING_PROVIDER_IDS).nullable(),
   active: z.boolean(),
+  additional_attendees: z.array(z.string()),
   notify_host: z.boolean(),
   require_email_verification: z.boolean(),
   questions: z.array(bookingPageQuestionSchema),
@@ -6190,9 +6187,7 @@ export const listCalendarEventsInputSchema = paginationInputSchema.extend({
   expand: z.boolean().optional().describe("Expand recurring events into occurrences."),
   calendar_id: calendarIdInputSchema
     .optional()
-    .describe(
-      "A mailbox calendar or a subscribed calendar's xcal_ id. A subscribed calendar lists single occurrences and takes no q.",
-    ),
+    .describe("Mailbox calendar or xcal_ subscription (single occurrences only, omit q)."),
   q: z
     .string()
     .trim()
@@ -6200,7 +6195,7 @@ export const listCalendarEventsInputSchema = paginationInputSchema.extend({
     .max(200)
     .optional()
     .describe(
-      "Matches title, description, location and attendees by word start. New edits can take minutes to appear.",
+      "Word prefixes in title, description, location or attendees. Indexing takes minutes.",
     ),
 });
 
@@ -6231,6 +6226,10 @@ export const createCalendarEventInputSchema = z.object({
   duration: isoDurationSchema.optional().describe("ISO 8601, such as PT1H."),
   all_day: z.boolean().optional(),
   location: noControlString(1024, "location").optional(),
+  conferencing_provider: z
+    .literal("google_meet")
+    .optional()
+    .describe("Requires connected mailbox and operation_key. Omit video_url."),
   video_url: z.string().max(2048).optional(),
   color: noControlString(64, "color").optional(),
   status: z.enum(CALENDAR_EVENT_STATUSES).optional(),
@@ -6381,7 +6380,7 @@ const describedBookingPageSchedulingInputShape = {
     "Unique lengths, must include duration_minutes. [] offers only the default.",
   ),
   weekly_hours: bookingPageSchedulingInputShape.weekly_hours.describe(
-    "Overrides the window. Up to 4 non-overlapping intervals per day. Sunday=0.",
+    "Overrides window. Max 4 intervals/day, no overlaps. Sunday=0.",
   ),
   date_overrides: bookingPageSchedulingInputShape.date_overrides.describe(
     "Replaces every override. Page time zone, no overlaps, up to 366 days each. Empty intervals close dates. [] clears all.",
@@ -6390,13 +6389,13 @@ const describedBookingPageSchedulingInputShape = {
     "Page time zone. Null removes cap.",
   ),
   max_bookings_per_week: bookingPageSchedulingInputShape.max_bookings_per_week.describe(
-    "Monday to Sunday. Null removes cap.",
+    "Mon-Sun. Null removes cap.",
   ),
   reminder_minutes_before: bookingPageSchedulingInputShape.reminder_minutes_before.describe(
-    "Distinct offsets. [] or null turns reminders off.",
+    "Unique offsets. [] or null disables.",
   ),
   follow_up_minutes_after: bookingPageSchedulingInputShape.follow_up_minutes_after.describe(
-    "Email the visitor after the meeting. Needs a saved or supplied follow_up_message. Null turns it off.",
+    "Needs a saved or supplied follow_up_message. Null disables email.",
   ),
 } as const;
 
@@ -6424,6 +6423,7 @@ export const createBookingPageInputSchema = z.object({
     .nullish()
     .describe("Connect to mailbox first."),
   active: z.boolean().optional(),
+  additional_attendees: z.array(emailSchema).max(10).optional(),
   notify_host: z.boolean().optional().describe("Email booking changes. Default true."),
   require_email_verification: z
     .boolean()
@@ -6462,6 +6462,7 @@ export const updateBookingPageInputSchema = z.object({
     .nullish()
     .describe("Connect to mailbox first."),
   active: z.boolean().optional(),
+  additional_attendees: z.array(emailSchema).max(10).optional(),
   notify_host: z.boolean().optional(),
   require_email_verification: z.boolean().optional(),
   questions: z
@@ -6486,7 +6487,7 @@ const bookingLinkRangeInputSchema = z.object({
   end: utcInstantSchema.describe("After start."),
 });
 const BOOKING_LINK_RANGES_DESCRIPTION =
-  "Each starts in the future, lasts at least duration_minutes and ends within 90 days.";
+  "Starts later, spans at least duration_minutes, ends within 90 days.";
 const bookingLinkRangesInputSchema = z
   .array(bookingLinkRangeInputSchema)
   .min(1)
@@ -6498,13 +6499,27 @@ const bookingLinkMaxBookingsSchema = z
   .min(1)
   .max(100)
   .nullable()
-  .describe("Bookings before the link closes. null: unlimited.");
+  .describe("null for unlimited bookings.");
 const bookingLinkSourcePageSchema = idSchema
   .nullable()
-  .describe("Booking page whose weekly hours apply without offered_ranges.");
+  .describe("Supplies hours without offered_ranges.");
 const bookingLinkExpiresAtSchema = utcInstantSchema.nullable().describe("null: never expires.");
 
 export const createBookingLinkInputSchema = z.object({
+  prefill: z
+    .strictObject({
+      name: z.string().min(1).max(120).optional(),
+      email: z.string().email().max(320).optional(),
+      answers: z.record(z.string().max(40), z.string().max(2000)).optional(),
+    })
+    .optional()
+    .describe(
+      "Anyone with the open link can edit these defaults for 30 days from creation. Use source question IDs.",
+    ),
+  metadata: z
+    .record(z.string().regex(/^[A-Za-z][A-Za-z0-9_-]{0,39}$/), z.string().min(1).max(200))
+    .optional()
+    .describe("Up to 10 booking.created fields. Overrides guest metadata."),
   name: noControlString(120, "name").min(1),
   mailbox: mailboxAddressInputSchema,
   duration_minutes: z.number().int().min(5).max(480),
@@ -6517,10 +6532,8 @@ export const createBookingLinkInputSchema = z.object({
   conferencing_provider: z
     .enum(CONFERENCING_PROVIDER_IDS)
     .nullish()
-    .describe("Must be connected to the mailbox."),
-  max_bookings: bookingLinkMaxBookingsSchema
-    .optional()
-    .describe("Bookings before the link closes. Default 1. null: unlimited."),
+    .describe("Connect to mailbox first."),
+  max_bookings: bookingLinkMaxBookingsSchema.optional().describe("Default 1. null for unlimited."),
   expires_at: bookingLinkExpiresAtSchema.optional(),
   idempotency_key: idempotencyKeySchema,
 });
@@ -6535,7 +6548,7 @@ export const updateBookingLinkInputSchema = z.object({
     .nullable()
     .optional()
     .describe(
-      `Replaces every range, so include the ones to keep. ${BOOKING_LINK_RANGES_DESCRIPTION} null drops them, so the link offers its source page's weekly hours.`,
+      `Replaces every range. ${BOOKING_LINK_RANGES_DESCRIPTION} null restores source hours.`,
     ),
   source_page_id: bookingLinkSourcePageSchema.optional(),
   description: noControlString(2000, "description").nullish(),
@@ -6544,7 +6557,7 @@ export const updateBookingLinkInputSchema = z.object({
   conferencing_provider: z
     .enum(CONFERENCING_PROVIDER_IDS)
     .nullish()
-    .describe("Must be connected to the mailbox."),
+    .describe("Connect to mailbox first."),
   max_bookings: bookingLinkMaxBookingsSchema.optional(),
   expires_at: bookingLinkExpiresAtSchema.optional(),
   idempotency_key: idempotencyKeySchema,
@@ -6940,6 +6953,7 @@ export const bookingsOutputSchema = z.object({
       ends_at: z.iso.datetime(),
       booker: z.object({ name: z.string(), address: z.email() }),
       booker_time_zone: z.string().nullable(),
+      metadata: z.record(z.string(), z.string()).default({}),
       answers: z.array(bookingAnswerSchema).nullable(),
       created_at: z.iso.datetime(),
       updated_at: z.iso.datetime(),

@@ -79,6 +79,7 @@ function bookingPayload() {
     redirect_url: "https://example.com/thanks",
     conferencing_provider: "google_meet",
     active: true,
+    additional_attendees: [],
     notify_host: true,
     require_email_verification: false,
     questions: [{ id: "q_company", label: "Company", type: "text", required: false }],
@@ -522,10 +523,17 @@ describe("calendar + booking MCP tools", () => {
     ];
     const result = await client.callTool({
       name: "shipmail_update_booking_page",
-      arguments: { id: "bkp_1", notify_host: false, require_email_verification: true, questions },
+      arguments: {
+        id: "bkp_1",
+        additional_attendees: ["alex@example.com"],
+        notify_host: false,
+        require_email_verification: true,
+        questions,
+      },
     });
     expect(result.isError).toBeFalsy();
     expect(captured[0]?.body).toEqual({
+      additional_attendees: ["alex@example.com"],
       notify_host: false,
       require_email_verification: true,
       questions,

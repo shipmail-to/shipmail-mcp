@@ -10,6 +10,7 @@ import {
   createBookingPageInputSchema,
   createCalendarEventInputSchema,
   createDomainInputSchema,
+  createInboxReplyDraftInputSchema,
   createMailboxFolderInputSchema,
   createMailboxInputSchema,
   createMailboxRuleInputSchema,
@@ -347,6 +348,7 @@ describe("booking page schemas", () => {
       redirect_url: "https://example.com/thanks",
       conferencing_provider: "zoom",
       active: true,
+      additional_attendees: [],
       notify_host: true,
       require_email_verification: false,
       questions: [{ id: "q_company", label: "Company", type: "text", required: false }],
@@ -2372,6 +2374,17 @@ describe("updateInboxThreadAttentionInputSchema", () => {
     ).toBe(true);
     expect(
       updateInboxThreadAttentionInputSchema.safeParse({ ...base, assigned_member_id: null })
+        .success,
+    ).toBe(true);
+  });
+
+  test("accept version 0, which a conversation has until its first change", () => {
+    expect(
+      updateInboxThreadAttentionInputSchema.safeParse({ ...base, done: true, expected_version: 0 })
+        .success,
+    ).toBe(true);
+    expect(
+      createInboxReplyDraftInputSchema.safeParse({ ...base, text: "Thanks", expected_version: 0 })
         .success,
     ).toBe(true);
   });

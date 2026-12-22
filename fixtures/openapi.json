@@ -251,6 +251,9 @@
         },
         "parameters": [
           {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          },
+          {
             "$ref": "#/components/parameters/ShipmailOrganization"
           }
         ]
@@ -367,6 +370,9 @@
           }
         },
         "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          },
           {
             "$ref": "#/components/parameters/ShipmailOrganization"
           }
@@ -665,6 +671,9 @@
         },
         "parameters": [
           {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          },
+          {
             "$ref": "#/components/parameters/ShipmailOrganization"
           }
         ]
@@ -778,6 +787,9 @@
         },
         "parameters": [
           {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          },
+          {
             "$ref": "#/components/parameters/ShipmailOrganization"
           }
         ]
@@ -839,6 +851,9 @@
           }
         },
         "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          },
           {
             "$ref": "#/components/parameters/ShipmailOrganization"
           }
@@ -933,6 +948,9 @@
           }
         },
         "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          },
           {
             "$ref": "#/components/parameters/ShipmailOrganization"
           }
@@ -1048,6 +1066,9 @@
           }
         },
         "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          },
           {
             "$ref": "#/components/parameters/ShipmailOrganization"
           }
@@ -1253,6 +1274,9 @@
         },
         "parameters": [
           {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          },
+          {
             "$ref": "#/components/parameters/ShipmailOrganization"
           }
         ]
@@ -1439,6 +1463,9 @@
         ],
         "parameters": [
           {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          },
+          {
             "$ref": "#/components/parameters/ShipmailOrganization"
           }
         ],
@@ -1600,6 +1627,9 @@
         },
         "parameters": [
           {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          },
+          {
             "$ref": "#/components/parameters/ShipmailOrganization"
           }
         ]
@@ -1706,6 +1736,9 @@
         },
         "parameters": [
           {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          },
+          {
             "$ref": "#/components/parameters/ShipmailOrganization"
           }
         ]
@@ -1757,6 +1790,9 @@
           }
         },
         "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          },
           {
             "$ref": "#/components/parameters/ShipmailOrganization"
           }
@@ -1948,6 +1984,9 @@
         },
         "parameters": [
           {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          },
+          {
             "$ref": "#/components/parameters/ShipmailOrganization"
           }
         ]
@@ -2103,6 +2142,9 @@
         },
         "parameters": [
           {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          },
+          {
             "$ref": "#/components/parameters/ShipmailOrganization"
           }
         ]
@@ -2205,6 +2247,9 @@
         },
         "parameters": [
           {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          },
+          {
             "$ref": "#/components/parameters/ShipmailOrganization"
           }
         ]
@@ -2285,6 +2330,9 @@
           }
         },
         "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          },
           {
             "$ref": "#/components/parameters/ShipmailOrganization"
           }
@@ -2451,6 +2499,9 @@
         },
         "parameters": [
           {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          },
+          {
             "$ref": "#/components/parameters/ShipmailOrganization"
           }
         ]
@@ -2531,6 +2582,9 @@
         },
         "parameters": [
           {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          },
+          {
             "$ref": "#/components/parameters/ShipmailOrganization"
           }
         ]
@@ -2587,6 +2641,9 @@
           }
         },
         "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          },
           {
             "$ref": "#/components/parameters/ShipmailOrganization"
           }
@@ -2759,6 +2816,9 @@
         },
         "parameters": [
           {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          },
+          {
             "$ref": "#/components/parameters/ShipmailOrganization"
           }
         ]
@@ -2852,6 +2912,9 @@
         },
         "parameters": [
           {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          },
+          {
             "$ref": "#/components/parameters/ShipmailOrganization"
           }
         ]
@@ -2900,6 +2963,9 @@
           }
         },
         "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          },
           {
             "$ref": "#/components/parameters/ShipmailOrganization"
           }
@@ -3157,6 +3223,9 @@
         ],
         "parameters": [
           {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          },
+          {
             "$ref": "#/components/parameters/ShipmailOrganization"
           }
         ],
@@ -3400,6 +3469,9 @@
         ],
         "parameters": [
           {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          },
+          {
             "$ref": "#/components/parameters/ShipmailOrganization"
           }
         ],
@@ -3544,6 +3616,9 @@
           }
         ],
         "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          },
           {
             "$ref": "#/components/parameters/ShipmailOrganization"
           }
@@ -3705,6 +3780,9 @@
           }
         ],
         "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          },
           {
             "$ref": "#/components/parameters/ShipmailOrganization"
           }
@@ -4100,6 +4178,9 @@
         },
         "parameters": [
           {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          },
+          {
             "$ref": "#/components/parameters/ShipmailOrganization"
           }
         ]
@@ -4230,6 +4311,9 @@
         },
         "parameters": [
           {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          },
+          {
             "$ref": "#/components/parameters/ShipmailOrganization"
           }
         ]
@@ -4340,6 +4424,9 @@
         },
         "parameters": [
           {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          },
+          {
             "$ref": "#/components/parameters/ShipmailOrganization"
           }
         ]
@@ -4358,6 +4445,7 @@
         "tags": ["Mailboxes"],
         "x-rate-limit-tier": "write",
         "x-scope": "mailbox_credentials:write",
+        "x-alternative-scopes": ["mailboxes:write"],
         "security": [
           {
             "bearerAuth": []
@@ -4404,6 +4492,9 @@
           }
         },
         "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          },
           {
             "$ref": "#/components/parameters/ShipmailOrganization"
           }
@@ -4594,6 +4685,9 @@
           }
         },
         "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          },
           {
             "$ref": "#/components/parameters/ShipmailOrganization"
           }
@@ -4806,6 +4900,9 @@
           }
         },
         "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          },
           {
             "$ref": "#/components/parameters/ShipmailOrganization"
           }
@@ -5104,6 +5201,9 @@
         },
         "parameters": [
           {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          },
+          {
             "$ref": "#/components/parameters/ShipmailOrganization"
           }
         ]
@@ -5251,6 +5351,7 @@
         "tags": ["Mailboxes", "Messages"],
         "x-rate-limit-tier": "send",
         "x-scope": "messages:send",
+        "x-alternative-scopes": ["drafts:write", "drafts:compose"],
         "security": [
           {
             "bearerAuth": []
@@ -5338,6 +5439,7 @@
         "tags": ["Mailboxes", "Messages"],
         "x-rate-limit-tier": "send",
         "x-scope": "messages:send",
+        "x-alternative-scopes": ["drafts:write", "drafts:compose"],
         "security": [
           {
             "bearerAuth": []
@@ -5956,6 +6058,9 @@
           }
         ],
         "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          },
           {
             "$ref": "#/components/parameters/ShipmailOrganization"
           }
@@ -6811,6 +6916,9 @@
         ],
         "parameters": [
           {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          },
+          {
             "$ref": "#/components/parameters/ShipmailOrganization"
           }
         ],
@@ -6860,6 +6968,9 @@
           }
         ],
         "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          },
           {
             "$ref": "#/components/parameters/ShipmailOrganization"
           }
@@ -6916,6 +7027,9 @@
           }
         ],
         "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          },
           {
             "$ref": "#/components/parameters/ShipmailOrganization"
           }
@@ -7015,6 +7129,9 @@
           }
         ],
         "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          },
           {
             "$ref": "#/components/parameters/ShipmailOrganization"
           }
@@ -7289,6 +7406,9 @@
         },
         "parameters": [
           {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          },
+          {
             "$ref": "#/components/parameters/ShipmailOrganization"
           }
         ]
@@ -7432,6 +7552,9 @@
           }
         },
         "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          },
           {
             "$ref": "#/components/parameters/ShipmailOrganization"
           }
@@ -7696,6 +7819,9 @@
           }
         },
         "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          },
           {
             "$ref": "#/components/parameters/ShipmailOrganization"
           }
@@ -8010,6 +8136,9 @@
         },
         "parameters": [
           {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          },
+          {
             "$ref": "#/components/parameters/ShipmailOrganization"
           }
         ]
@@ -8042,6 +8171,9 @@
           }
         },
         "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          },
           {
             "$ref": "#/components/parameters/ShipmailOrganization"
           }
@@ -8189,6 +8321,9 @@
         ],
         "parameters": [
           {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          },
+          {
             "$ref": "#/components/parameters/ShipmailOrganization"
           }
         ],
@@ -8308,6 +8443,9 @@
           }
         ],
         "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          },
           {
             "name": "email",
             "in": "path",
@@ -8448,6 +8586,9 @@
         },
         "parameters": [
           {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          },
+          {
             "$ref": "#/components/parameters/ShipmailOrganization"
           }
         ],
@@ -8546,6 +8687,9 @@
         },
         "parameters": [
           {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          },
+          {
             "$ref": "#/components/parameters/ResourceId"
           },
           {
@@ -8634,6 +8778,9 @@
         ],
         "parameters": [
           {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          },
+          {
             "$ref": "#/components/parameters/ResourceId"
           },
           {
@@ -8690,6 +8837,9 @@
           }
         },
         "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          },
           {
             "$ref": "#/components/parameters/ResourceId"
           },
@@ -8851,6 +9001,9 @@
         ],
         "parameters": [
           {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          },
+          {
             "$ref": "#/components/parameters/ResourceId"
           },
           {
@@ -8943,6 +9096,9 @@
           }
         },
         "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          },
           {
             "$ref": "#/components/parameters/ShipmailOrganization"
           }
@@ -9383,6 +9539,9 @@
         },
         "parameters": [
           {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          },
+          {
             "$ref": "#/components/parameters/ShipmailOrganization"
           }
         ]
@@ -9575,6 +9734,9 @@
         },
         "parameters": [
           {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          },
+          {
             "$ref": "#/components/parameters/ShipmailOrganization"
           }
         ]
@@ -9645,6 +9807,9 @@
           }
         },
         "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          },
           {
             "$ref": "#/components/parameters/ShipmailOrganization"
           }
@@ -9976,6 +10141,9 @@
         },
         "parameters": [
           {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          },
+          {
             "$ref": "#/components/parameters/ShipmailOrganization"
           }
         ]
@@ -10043,6 +10211,9 @@
           }
         },
         "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          },
           {
             "$ref": "#/components/parameters/ShipmailOrganization"
           }
@@ -10174,6 +10345,9 @@
           }
         },
         "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          },
           {
             "$ref": "#/components/parameters/ShipmailOrganization"
           }
@@ -10347,6 +10521,9 @@
         },
         "parameters": [
           {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          },
+          {
             "$ref": "#/components/parameters/ShipmailOrganization"
           }
         ]
@@ -10481,6 +10658,9 @@
         },
         "parameters": [
           {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          },
+          {
             "$ref": "#/components/parameters/ShipmailOrganization"
           }
         ]
@@ -10558,6 +10738,7 @@
         "tags": ["Mailboxes", "Messages"],
         "x-rate-limit-tier": "send",
         "x-scope": "messages:send",
+        "x-alternative-scopes": ["drafts:send"],
         "x-conditional-scopes": {
           "archive": ["messages:write"]
         },
@@ -10613,6 +10794,9 @@
           }
         },
         "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          },
           {
             "$ref": "#/components/parameters/ShipmailOrganization"
           }
@@ -10896,6 +11080,9 @@
         ],
         "parameters": [
           {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          },
+          {
             "name": "id",
             "in": "path",
             "required": true,
@@ -11016,6 +11203,9 @@
         ],
         "parameters": [
           {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          },
+          {
             "name": "id",
             "in": "path",
             "required": true,
@@ -11130,6 +11320,9 @@
           }
         ],
         "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          },
           {
             "name": "id",
             "in": "path",
@@ -11264,6 +11457,9 @@
         ],
         "parameters": [
           {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          },
+          {
             "name": "id",
             "in": "path",
             "required": true,
@@ -11326,6 +11522,9 @@
         ],
         "parameters": [
           {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          },
+          {
             "name": "id",
             "in": "path",
             "required": true,
@@ -11387,6 +11586,9 @@
           }
         ],
         "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          },
           {
             "name": "id",
             "in": "path",
@@ -11452,6 +11654,9 @@
           }
         ],
         "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          },
           {
             "name": "id",
             "in": "path",
@@ -11527,6 +11732,9 @@
           }
         ],
         "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          },
           {
             "name": "id",
             "in": "path",
@@ -11620,6 +11828,9 @@
           }
         },
         "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          },
           {
             "$ref": "#/components/parameters/ShipmailOrganization"
           }
@@ -11779,6 +11990,9 @@
         },
         "parameters": [
           {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          },
+          {
             "$ref": "#/components/parameters/ShipmailOrganization"
           }
         ]
@@ -11883,6 +12097,9 @@
         ],
         "parameters": [
           {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          },
+          {
             "$ref": "#/components/parameters/ShipmailOrganization"
           }
         ],
@@ -11951,6 +12168,9 @@
           }
         ],
         "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          },
           {
             "$ref": "#/components/parameters/ShipmailOrganization"
           }
@@ -12152,6 +12372,9 @@
         },
         "parameters": [
           {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          },
+          {
             "$ref": "#/components/parameters/ShipmailOrganization"
           }
         ]
@@ -12203,6 +12426,9 @@
           }
         },
         "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          },
           {
             "$ref": "#/components/parameters/ShipmailOrganization"
           }
@@ -12265,6 +12491,9 @@
           }
         },
         "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          },
           {
             "$ref": "#/components/parameters/ShipmailOrganization"
           }
@@ -12428,6 +12657,9 @@
         },
         "parameters": [
           {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          },
+          {
             "$ref": "#/components/parameters/ShipmailOrganization"
           }
         ]
@@ -12589,6 +12821,9 @@
         },
         "parameters": [
           {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          },
+          {
             "$ref": "#/components/parameters/ShipmailOrganization"
           }
         ]
@@ -12688,6 +12923,9 @@
         },
         "parameters": [
           {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          },
+          {
             "$ref": "#/components/parameters/ShipmailOrganization"
           }
         ]
@@ -12759,6 +12997,9 @@
         },
         "parameters": [
           {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          },
+          {
             "$ref": "#/components/parameters/ShipmailOrganization"
           }
         ]
@@ -12821,6 +13062,9 @@
         },
         "parameters": [
           {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          },
+          {
             "$ref": "#/components/parameters/ShipmailOrganization"
           }
         ]
@@ -12872,6 +13116,9 @@
           }
         },
         "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          },
           {
             "$ref": "#/components/parameters/ShipmailOrganization"
           }
@@ -13009,6 +13256,9 @@
         ],
         "parameters": [
           {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          },
+          {
             "$ref": "#/components/parameters/ShipmailOrganization"
           }
         ],
@@ -13115,6 +13365,9 @@
           }
         ],
         "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          },
           {
             "$ref": "#/components/parameters/ShipmailOrganization"
           }
@@ -13261,6 +13514,9 @@
           }
         ],
         "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          },
           {
             "$ref": "#/components/parameters/ShipmailOrganization"
           }
@@ -13423,6 +13679,9 @@
         ],
         "parameters": [
           {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          },
+          {
             "$ref": "#/components/parameters/ShipmailOrganization"
           }
         ],
@@ -13520,6 +13779,9 @@
         ],
         "parameters": [
           {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          },
+          {
             "name": "id",
             "in": "path",
             "required": true,
@@ -13586,6 +13848,9 @@
         ],
         "parameters": [
           {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          },
+          {
             "name": "id",
             "in": "path",
             "required": true,
@@ -13642,6 +13907,9 @@
           }
         ],
         "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          },
           {
             "name": "id",
             "in": "path",
@@ -13700,6 +13968,9 @@
           }
         ],
         "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          },
           {
             "name": "id",
             "in": "path",
@@ -13768,6 +14039,9 @@
         ],
         "parameters": [
           {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          },
+          {
             "name": "id",
             "in": "path",
             "required": true,
@@ -13829,6 +14103,9 @@
         ],
         "parameters": [
           {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          },
+          {
             "name": "id",
             "in": "path",
             "required": true,
@@ -13880,6 +14157,9 @@
         ],
         "parameters": [
           {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          },
+          {
             "name": "id",
             "in": "path",
             "required": true,
@@ -13930,6 +14210,9 @@
           }
         ],
         "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          },
           {
             "name": "id",
             "in": "path",
@@ -14522,6 +14805,9 @@
         },
         "parameters": [
           {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          },
+          {
             "name": "id",
             "in": "path",
             "required": true,
@@ -14610,6 +14896,9 @@
           }
         },
         "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          },
           {
             "$ref": "#/components/parameters/ShipmailOrganization"
           }
@@ -16749,9 +17038,6 @@
         ],
         "parameters": [
           {
-            "$ref": "#/components/parameters/IdempotencyKey"
-          },
-          {
             "$ref": "#/components/parameters/ShipmailOrganization"
           }
         ],
@@ -17219,6 +17505,9 @@
         },
         "parameters": [
           {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          },
+          {
             "$ref": "#/components/parameters/ShipmailOrganization"
           }
         ],
@@ -17334,6 +17623,9 @@
         },
         "parameters": [
           {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          },
+          {
             "$ref": "#/components/parameters/ResourceId"
           },
           {
@@ -17447,6 +17739,9 @@
           }
         },
         "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          },
           {
             "name": "source",
             "in": "path",
@@ -17719,6 +18014,9 @@
         ],
         "parameters": [
           {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          },
+          {
             "$ref": "#/components/parameters/ShipmailOrganization"
           }
         ],
@@ -17840,6 +18138,9 @@
           }
         ],
         "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          },
           {
             "$ref": "#/components/parameters/FileId"
           },
@@ -18045,6 +18346,9 @@
         ],
         "parameters": [
           {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          },
+          {
             "$ref": "#/components/parameters/ShipmailOrganization"
           }
         ],
@@ -18238,6 +18542,9 @@
         ],
         "parameters": [
           {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          },
+          {
             "$ref": "#/components/parameters/FileId"
           },
           {
@@ -18336,6 +18643,9 @@
           }
         },
         "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          },
           {
             "name": "id",
             "in": "path",
@@ -19048,6 +19358,19 @@
             "type": "boolean",
             "default": true,
             "description": "Send invitations to attendees. When false, each attendee other than the organizer is reported in invitation_skipped with reason send_invitations_false."
+          },
+          "conferencing_provider": {
+            "type": "string",
+            "enum": ["google_meet"],
+            "description": "Create a Google Meet link on the mailbox's connected account and include it in video_url and invitations. Requires operation_key. Omit video_url. Reuse the same key and payload on retry."
+          }
+        },
+        "dependentSchemas": {
+          "conferencing_provider": {
+            "required": ["operation_key"],
+            "not": {
+              "required": ["video_url"]
+            }
           }
         }
       },
@@ -19900,6 +20223,7 @@
           "max_advance_days",
           "conferencing_provider",
           "active",
+          "additional_attendees",
           "notify_host",
           "require_email_verification",
           "questions",
@@ -19988,6 +20312,16 @@
           },
           "active": {
             "type": "boolean"
+          },
+          "additional_attendees": {
+            "type": "array",
+            "maxItems": 10,
+            "items": {
+              "type": "string",
+              "format": "email",
+              "maxLength": 254
+            },
+            "description": "Email addresses to invite to new bookings. Guests can see attendee addresses. Extra attendees receive changes and cancellations without affecting availability. Defaults to an empty list on creation. Send [] to clear."
           },
           "notify_host": {
             "type": "boolean",
@@ -20393,6 +20727,16 @@
             "type": "boolean",
             "default": true
           },
+          "additional_attendees": {
+            "type": "array",
+            "maxItems": 10,
+            "items": {
+              "type": "string",
+              "format": "email",
+              "maxLength": 254
+            },
+            "description": "Email addresses to invite to new bookings. Guests can see attendee addresses. Extra attendees receive changes and cancellations without affecting availability. Defaults to an empty list on creation. Send [] to clear."
+          },
           "notify_host": {
             "type": "boolean",
             "default": true,
@@ -20503,7 +20847,7 @@
       "CreateBookingLinkRequest": {
         "type": "object",
         "required": ["name", "mailbox", "duration_minutes", "timezone"],
-        "description": "Send offered_ranges, source_page_id, or both. With both, the link offers the ranges and copies nothing else from the page.",
+        "description": "Send offered_ranges, source_page_id, or both. The source page supplies the questions and verification setting. When supplied, offered_ranges determine the times. Anyone with an open link can see the editable prefill after picking a time for 30 days from creation. The link can outlive its prefill.",
         "properties": {
           "name": {
             "type": "string",
@@ -20574,6 +20918,47 @@
             "format": "date-time",
             "nullable": true,
             "description": "A future time after which the link takes no bookings."
+          },
+          "prefill": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "name": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 120
+              },
+              "email": {
+                "type": "string",
+                "format": "email",
+                "maxLength": 320
+              },
+              "answers": {
+                "type": "object",
+                "maxProperties": 10,
+                "additionalProperties": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 2000
+                },
+                "description": "Key by source question ID. Text takes up to 500 characters, long text 2,000 and phone 40."
+              }
+            },
+            "description": "Create only. Kept out of the URL and link response. Defaults expire 30 days after creation. Editing the link does not extend this period."
+          },
+          "metadata": {
+            "type": "object",
+            "maxProperties": 10,
+            "propertyNames": {
+              "type": "string",
+              "pattern": "^[A-Za-z][A-Za-z0-9_-]{0,39}$"
+            },
+            "additionalProperties": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200
+            },
+            "description": "Hidden booking fields. Treat visitor-supplied values as untrusted. A server-set map on a one-off link replaces all visitor metadata."
           }
         }
       },
@@ -20653,6 +21038,16 @@
           },
           "active": {
             "type": "boolean"
+          },
+          "additional_attendees": {
+            "type": "array",
+            "maxItems": 10,
+            "items": {
+              "type": "string",
+              "format": "email",
+              "maxLength": 254
+            },
+            "description": "Email addresses to invite to new bookings. Guests can see attendee addresses. Extra attendees receive changes and cancellations without affecting availability. Defaults to an empty list on creation. Send [] to clear."
           },
           "notify_host": {
             "type": "boolean",
@@ -24748,12 +25143,12 @@
           "html": {
             "type": "string",
             "description": "HTML body. At least one of html or text is required.",
-            "maxLength": 524288
+            "maxLength": 512000
           },
           "text": {
             "type": "string",
             "description": "Plain text body. At least one of html or text is required.",
-            "maxLength": 262144
+            "maxLength": 256000
           },
           "template": {
             "$ref": "#/components/schemas/SendMessageTemplate"
@@ -25063,12 +25458,12 @@
           "html": {
             "description": "HTML body. Omit both html and text to keep the scheduled draft's stored body; sending either one replaces the body as a unit.",
             "type": "string",
-            "maxLength": 524288
+            "maxLength": 512000
           },
           "text": {
             "description": "Plain text body. Omit both html and text to keep the scheduled draft's stored body; sending either one replaces the body as a unit.",
             "type": "string",
-            "maxLength": 262144
+            "maxLength": 256000
           },
           "in_reply_to": {
             "type": "string",
@@ -25129,12 +25524,12 @@
           "html": {
             "type": "string",
             "description": "HTML body. At least one of html or text is required.",
-            "maxLength": 524288
+            "maxLength": 512000
           },
           "text": {
             "type": "string",
             "description": "Plain text body. At least one of html or text is required.",
-            "maxLength": 262144
+            "maxLength": 256000
           },
           "client_reference": {
             "$ref": "#/components/schemas/ClientReference"
@@ -25223,12 +25618,12 @@
           "html": {
             "type": "string",
             "description": "HTML body. At least one of html or text is required.",
-            "maxLength": 524288
+            "maxLength": 512000
           },
           "text": {
             "type": "string",
             "description": "Plain text body. At least one of html or text is required.",
-            "maxLength": 262144
+            "maxLength": 256000
           },
           "client_reference": {
             "$ref": "#/components/schemas/ClientReference"
@@ -26553,7 +26948,7 @@
           },
           "version": {
             "type": "integer",
-            "minimum": 1
+            "minimum": 0
           },
           "attention_since": {
             "type": "string",
@@ -26649,7 +27044,7 @@
           },
           "version": {
             "type": "integer",
-            "minimum": 1
+            "minimum": 0
           },
           "attention_since": {
             "type": ["string", "null"],
@@ -26854,7 +27249,7 @@
           },
           "expected_version": {
             "type": "integer",
-            "minimum": 1,
+            "minimum": 0,
             "description": "The thread's version. Required with done, track_reply or follow_up_at."
           }
         }
@@ -27207,7 +27602,7 @@
           },
           "expected_version": {
             "type": "integer",
-            "minimum": 1,
+            "minimum": 0,
             "description": "The conversation version from GET /mailboxes/{id}/inbox/threads/{thread_id} (version) or the inbox thread queue."
           },
           "staged_attachment_ids": {
@@ -28041,7 +28436,7 @@
       },
       "CreateImportUploadRequest": {
         "type": "object",
-        "required": ["provider", "file_name", "size_bytes"],
+        "required": ["provider", "file_name", "size_bytes", "source_fingerprint"],
         "properties": {
           "provider": {
             "type": "string",
@@ -28057,6 +28452,11 @@
             "minimum": 1,
             "maximum": 107374182400,
             "description": "File size in bytes. Up to 100 GB per file."
+          },
+          "source_fingerprint": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$",
+            "description": "Lowercase hex SHA-256 that identifies your local file. Send the same value again to resume an interrupted upload."
           }
         }
       },
@@ -28078,7 +28478,14 @@
       },
       "ImportUpload": {
         "type": "object",
-        "required": ["object", "file_id", "part_size_bytes", "parts", "expires_in_seconds"],
+        "required": [
+          "object",
+          "file_id",
+          "part_size_bytes",
+          "completed_parts",
+          "parts",
+          "expires_in_seconds"
+        ],
         "properties": {
           "object": {
             "type": "string",
@@ -28093,10 +28500,29 @@
             "example": 33554432,
             "description": "Slice size for every part except the final part."
           },
+          "completed_parts": {
+            "type": "array",
+            "maxItems": 3200,
+            "description": "Parts already uploaded for this file. Skip them, and send their ETags with the others when you complete the upload.",
+            "items": {
+              "type": "object",
+              "required": ["part_number", "etag"],
+              "properties": {
+                "part_number": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 3200
+                },
+                "etag": {
+                  "type": "string"
+                }
+              }
+            }
+          },
           "parts": {
             "type": "array",
-            "minItems": 1,
             "maxItems": 3200,
+            "description": "Upload URLs for the parts still missing.",
             "items": {
               "$ref": "#/components/schemas/ImportUploadPart"
             }
@@ -34939,7 +35365,7 @@
           },
           "show_badge": {
             "type": "boolean",
-            "description": "Show the Powered by Shipmail badge."
+            "description": "Show the Powered by Shipmail badge. With the badge hidden, booking confirmations and cancellations use the mailbox domain logo or omit the email header."
           },
           "embed_allowed_sites": {
             "type": "array",
@@ -34967,7 +35393,7 @@
           },
           "show_badge": {
             "type": "boolean",
-            "description": "Show the Powered by Shipmail badge."
+            "description": "Show the Powered by Shipmail badge. With the badge hidden, booking confirmations and cancellations use the mailbox domain logo or omit the email header."
           },
           "embed_allowed_sites": {
             "type": "array",
@@ -35008,7 +35434,8 @@
           "booker_time_zone",
           "answers",
           "created_at",
-          "updated_at"
+          "updated_at",
+          "metadata"
         ],
         "properties": {
           "id": {
@@ -35065,6 +35492,20 @@
           "updated_at": {
             "type": "string",
             "format": "date-time"
+          },
+          "metadata": {
+            "type": "object",
+            "maxProperties": 10,
+            "propertyNames": {
+              "type": "string",
+              "pattern": "^[A-Za-z][A-Za-z0-9_-]{0,39}$"
+            },
+            "additionalProperties": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200
+            },
+            "description": "Hidden booking fields. Treat visitor-supplied values as untrusted. A server-set map on a one-off link replaces all visitor metadata."
           }
         }
       },
@@ -35081,6 +35522,11 @@
       "BookingCreatedWebhookData": {
         "type": "object",
         "properties": {
+          "booking_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 255
+          },
           "mailbox_id": {
             "type": "string",
             "minLength": 1,
@@ -35185,6 +35631,21 @@
             "type": "string",
             "format": "date-time",
             "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+          },
+          "metadata": {
+            "type": "object",
+            "maxProperties": 10,
+            "propertyNames": {
+              "type": "string",
+              "pattern": "^[A-Za-z][A-Za-z0-9_-]{0,39}$"
+            },
+            "additionalProperties": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200
+            },
+            "description": "Hidden booking fields. Treat visitor-supplied values as untrusted. A server-set map on a one-off link replaces all visitor metadata.",
+            "default": {}
           }
         },
         "required": [
@@ -35199,6 +35660,7 @@
           "duration_minutes",
           "time_zone",
           "booker",
+          "metadata",
           "answers",
           "created_at"
         ],
@@ -35207,6 +35669,11 @@
       "BookingCancelledWebhookData": {
         "type": "object",
         "properties": {
+          "event_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 255
+          },
           "booking_id": {
             "type": "string",
             "minLength": 1,
@@ -35236,6 +35703,11 @@
       "BookingRescheduledWebhookData": {
         "type": "object",
         "properties": {
+          "event_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 255
+          },
           "booking_id": {
             "type": "string",
             "minLength": 1,
