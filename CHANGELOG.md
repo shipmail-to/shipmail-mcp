@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.9.24 (2026-12-26)
+
+
+### Features
+
+* add the messages:delete scope, which permanent deletion of a message now needs
+
 ## 0.9.23 (2026-12-26)
 
 

@@ -79,6 +79,21 @@ describe("MCP transport capability derivation", () => {
     });
   });
 
+  test("lists permanent deletion only with its own scope", () => {
+    const organize = getAllowedMcpToolNames(["messages:write"], "hostedOAuth");
+    const remove = getAllowedMcpToolNames(["messages:delete"], "hostedOAuth");
+
+    expect(organize).toContain("shipmail_move_inbox_message");
+    expect(organize).not.toContain("shipmail_delete_inbox_message");
+    expect(remove).toContain("shipmail_delete_inbox_message");
+    expect(remove).not.toContain("shipmail_move_inbox_message");
+    expect(
+      MCP_CAPABILITIES.find(
+        (capability) => capability.toolName === "shipmail_delete_inbox_message",
+      ),
+    ).toMatchObject({ permissionGroup: "mail_delete", effect: "destructive" });
+  });
+
   test("marks irreversible feed lifecycle operations as destructive", () => {
     for (const toolName of ["shipmail_rotate_audience_feed", "shipmail_revoke_audience_feed"]) {
       expect(MCP_CAPABILITIES.find((capability) => capability.toolName === toolName)).toMatchObject(

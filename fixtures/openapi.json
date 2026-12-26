@@ -9549,16 +9549,16 @@
       "delete": {
         "operationId": "deleteMailboxInboxMessage",
         "summary": "Delete mailbox inbox message",
-        "description": "Permanently delete one inbound JMAP message. The message must already be in Trash or Junk; use the move endpoint to move it to Trash first.",
+        "description": "Permanently delete one inbound JMAP message. The message must already be in Trash or Junk; use the move endpoint to move it to Trash first. Needs the messages:delete scope: messages:write moves a message to Trash but cannot delete it.",
         "tags": ["Mailboxes"],
         "x-rate-limit-tier": "write",
-        "x-scope": "messages:write",
+        "x-scope": "messages:delete",
         "security": [
           {
             "bearerAuth": []
           },
           {
-            "oauth2": ["messages:write"]
+            "oauth2": []
           }
         ],
         "responses": {
@@ -19710,7 +19710,7 @@
               "organization:write": "Change organization settings: default timezone, and whether AI models are on.",
               "messages:read": "List and retrieve messages.",
               "messages:review": "Inspect and release messages held by API-agent security review.",
-              "messages:write": "Update, move, delete, and inject sandbox messages.",
+              "messages:write": "Update and move messages, including to Trash, manage folders, and inject sandbox messages.",
               "drafts:write": "Create agent-safe reply drafts with server-derived recipients.",
               "drafts:compose": "Save new-message drafts to a mailbox's Drafts folder for review. Cannot send.",
               "drafts:send": "Send reply drafts that already exist. Cannot write new email.",

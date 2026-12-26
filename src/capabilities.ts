@@ -10,6 +10,7 @@ export const MCP_PERMISSION_GROUP_NAMES = [
   "drafts",
   "compose_drafts",
   "mail_organize",
+  "mail_delete",
   "send_mail",
   "calendar_read",
   "calendar_write",
@@ -43,6 +44,7 @@ export const MCP_MEMBER_PERMISSION_GROUP_NAMES = [
   "drafts",
   "compose_drafts",
   "mail_organize",
+  "mail_delete",
   "mailbox_rules",
   "send_mail",
   "calendar_read",
@@ -113,8 +115,15 @@ export const MCP_PERMISSION_GROUPS = [
     name: "mail_organize",
     label: "Organize mail",
     description:
-      "Update message state, move messages, manage custom folders, and delete messages already in Trash or Junk.",
+      "Update message state, move messages, including to Trash, and manage custom folders.",
     scopes: ["messages:write"],
+    persistent: false,
+  },
+  {
+    name: "mail_delete",
+    label: "Permanently delete mail",
+    description: "Permanently delete messages already in Trash or Junk.",
+    scopes: ["messages:delete"],
     persistent: false,
   },
   {
@@ -373,7 +382,7 @@ const CAPABILITY_ROWS = [
   ["shipmail_reply_to_inbox_thread", "replyToMailboxInboxThread", "messages:send"],
   ["shipmail_update_inbox_message", "updateMailboxInboxMessage", "messages:write"],
   ["shipmail_move_inbox_message", "moveMailboxInboxMessage", "messages:write"],
-  ["shipmail_delete_inbox_message", "deleteMailboxInboxMessage", "messages:write"],
+  ["shipmail_delete_inbox_message", "deleteMailboxInboxMessage", "messages:delete"],
   ["shipmail_list_mailbox_aliases", "listMailboxAliases", "mailboxes:read"],
   ["shipmail_create_mailbox_alias", "createMailboxAlias", "mailboxes:write"],
   ["shipmail_delete_mailbox_alias", "deleteMailboxAlias", "mailboxes:write"],
@@ -907,6 +916,7 @@ function permissionGroupFor(
   if (requiredScope === "drafts:compose") return "compose_drafts";
   if (requiredScope === "messages:send") return "send_mail";
   if (requiredScope === "messages:write") return "mail_organize";
+  if (requiredScope === "messages:delete") return "mail_delete";
   if (requiredScope === "messages:review") return "security_review";
   if (requiredScope === "messages:read" || requiredScope === "threads:read") return "mail_read";
   if (requiredScope === "calendar:read") return "calendar_read";
