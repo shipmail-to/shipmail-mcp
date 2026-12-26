@@ -13,6 +13,7 @@ import {
   listNewsletterAssetsInputSchema,
   listNewsletterRecipientsInputSchema,
   listNewslettersInputSchema,
+  listNewsletterStartingPointsInputSchema,
   newsletterAssetOutputSchema,
   newsletterAssetsOutputSchema,
   newsletterAssetUploaderOutputSchema,
@@ -22,6 +23,7 @@ import {
   newsletterDomainsOutputSchema,
   newsletterOutputSchema,
   newsletterPreflightOutputSchema,
+  newsletterPreviewImagesOutputSchema,
   newsletterPreviewOutputSchema,
   newsletterRecipientOutputSchema,
   newsletterRecipientsOutputSchema,
@@ -29,8 +31,10 @@ import {
   newsletterSenderIdentityByIdInputSchema,
   newsletterSenderIdentityOutputSchema,
   newslettersOutputSchema,
+  newsletterStartingPointsOutputSchema,
   newsletterTestSendOutputSchema,
   prepareNewsletterAssetUploadInputSchema,
+  previewNewsletterImagesInputSchema,
   previewNewsletterInputSchema,
   registerNewsletterAssetInputSchema,
   scheduleNewsletterInputSchema,
@@ -42,6 +46,7 @@ import {
 } from "../schemas.js";
 import { type ToolContext, withMeta } from "./define-tool.js";
 import { mutationOptions, stripIdempotencyKey } from "./idempotency.js";
+import { withPictures } from "./preview-pictures.js";
 
 export function registerNewsletterTools({ defineTool, client }: ToolContext): void {
   defineTool({
@@ -77,7 +82,7 @@ export function registerNewsletterTools({ defineTool, client }: ToolContext): vo
     name: "shipmail_create_newsletter_domain",
     title: "Create Newsletter Domain",
     description:
-      "Set up a newsletter sending subdomain. Publish the returned dns_records, then verify. Calling again resumes a partial setup.",
+      "Set up a newsletter sending domain. Omit subdomain for news, or set it to null for the main domain. Publish dns_records, then verify. Calling again resumes a partial setup.",
     inputSchema: createNewsletterDomainInputSchema,
     outputSchema: newsletterDomainOutputSchema,
     idempotentHint: true,
@@ -314,6 +319,27 @@ export function registerNewsletterTools({ defineTool, client }: ToolContext): vo
             },
       ),
     }),
+  });
+
+  defineTool({
+    name: "shipmail_preview_newsletter_images",
+    title: "Preview Newsletter Images",
+    description:
+      "Pictures of a newsletter as a sample subscriber receives it, on a desktop, on a phone or in dark mode.",
+    inputSchema: previewNewsletterImagesInputSchema,
+    outputSchema: newsletterPreviewImagesOutputSchema,
+    run: async ({ id, ...params }) =>
+      withPictures(await client.newsletters.previewImages(id, params)),
+  });
+
+  defineTool({
+    name: "shipmail_list_newsletter_starting_points",
+    title: "List Newsletter Starting Points",
+    description:
+      "Ready designs, layouts, and the organization's saved templates and sections. Pass id for the content of one, then edit it into your own.",
+    inputSchema: listNewsletterStartingPointsInputSchema,
+    outputSchema: newsletterStartingPointsOutputSchema,
+    run: async (args) => client.newsletters.listStartingPoints(args),
   });
 
   defineTool({

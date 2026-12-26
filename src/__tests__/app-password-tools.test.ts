@@ -105,4 +105,16 @@ describe("mailbox app-password MCP tools", () => {
       (created.structuredContent as { app_password?: { secret?: string } }).app_password?.secret,
     ).toBe("operator-secret-once");
   });
+
+  test("creates an app password that never expires", async () => {
+    const captured: CapturedRequest[] = [];
+    const client = await buildPair(captured);
+    const created = await client.callTool({
+      name: "shipmail_create_mailbox_app_password",
+      arguments: { id: "mbx_0123456789abcdefghjkmnpq", name: "Printer", expires_at: null },
+    });
+
+    expect(created.isError).toBeFalsy();
+    expect(captured[0]?.body).toEqual({ name: "Printer", expires_at: null });
+  });
 });

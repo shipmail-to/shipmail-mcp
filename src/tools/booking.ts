@@ -30,7 +30,7 @@ export function registerBookingSettingsTools({ defineTool, client }: ToolContext
     name: "shipmail_get_booking_settings",
     title: "Get Booking Settings",
     description:
-      "Read the organization's booking branding and embed sites, and what its pages apply. A domain theme overrides it on that domain's pages.",
+      "Read booking branding, embed sites and effective settings. Domain themes take priority.",
     inputSchema: strictEmptyInputSchema,
     outputSchema: bookingSettingsOutputSchema,
     run: async () => ({
@@ -42,7 +42,7 @@ export function registerBookingSettingsTools({ defineTool, client }: ToolContext
     name: "shipmail_update_booking_settings",
     title: "Update Booking Settings",
     description:
-      "Update organization booking branding and embed sites (Owner or Admin). Without a paid plan or trial, a new theme, embed sites and hiding the badge are refused. All fields save or none.",
+      "Owner/Admin only. Save booking settings together. New themes, embed sites and hiding the badge need a paid plan or trial.",
     inputSchema: updateBookingSettingsInputSchema,
     outputSchema: bookingSettingsOutputSchema,
     idempotentHint: true,
@@ -88,7 +88,7 @@ export function registerBookingTools({ defineTool, client }: ToolContext): void 
   defineTool({
     name: "shipmail_get_booking_page_slots",
     title: "Get Booking Page Slots",
-    description: "Open slots under booking page rules, in UTC.",
+    description: "Available page slots in UTC.",
     inputSchema: getBookingPageSlotsInputSchema,
     outputSchema: bookingPageSlotsOutputSchema,
     run: async ({ id, from, to, duration }) => ({
@@ -100,7 +100,7 @@ export function registerBookingTools({ defineTool, client }: ToolContext): void 
     name: "shipmail_create_booking_page",
     title: "Create Booking Page",
     description:
-      "Provide weekly_hours or supply availability_days with both window fields. Use minutes from midnight.",
+      "Use weekly_hours or availability_days with both windows in minutes from midnight.",
     inputSchema: createBookingPageInputSchema,
     outputSchema: bookingPageOutputSchema,
     idempotentHint: true,
@@ -115,8 +115,7 @@ export function registerBookingTools({ defineTool, client }: ToolContext): void 
   defineTool({
     name: "shipmail_duplicate_booking_page",
     title: "Duplicate Booking Page",
-    description:
-      "Create a paused copy on the same mailbox. Name and slug are generated if omitted. Other settings carry over unless overridden.",
+    description: "Paused copy, same mailbox. Name/slug generated if omitted. Other fields inherit.",
     inputSchema: duplicateBookingPageInputSchema,
     outputSchema: bookingPageOutputSchema,
     idempotentHint: false,
@@ -131,8 +130,7 @@ export function registerBookingTools({ defineTool, client }: ToolContext): void 
   defineTool({
     name: "shipmail_update_booking_page",
     title: "Update Booking Page",
-    description:
-      "Update at least one field. Arrays replace existing lists. Use minutes from midnight. Null clears optional settings.",
+    description: "Change one or more fields. Arrays replace. Minutes from midnight. Null clears.",
     inputSchema: updateBookingPageInputSchema,
     outputSchema: bookingPageOutputSchema,
     idempotentHint: true,
@@ -180,8 +178,7 @@ export function registerBookingTools({ defineTool, client }: ToolContext): void 
   defineTool({
     name: "shipmail_create_booking_link",
     title: "Create Booking Link",
-    description:
-      "Create a one-off booking link for one mailbox, only when the user asked. Share the returned url.",
+    description: "Only on request, create a one-off link for one mailbox. Share its url.",
     inputSchema: createBookingLinkInputSchema,
     outputSchema: bookingLinkOutputSchema,
     idempotentHint: true,
@@ -196,7 +193,7 @@ export function registerBookingTools({ defineTool, client }: ToolContext): void 
   defineTool({
     name: "shipmail_update_booking_link",
     title: "Update Booking Link",
-    description: "Update a one-off booking link that is not revoked, with at least one field.",
+    description: "Change one or more fields on an unrevoked one-off link.",
     inputSchema: updateBookingLinkInputSchema,
     outputSchema: bookingLinkOutputSchema,
     idempotentHint: true,

@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.9.23 (2026-12-26)
+
+
+### Features
+
+* control newsletter websites, domains and authors, get preview pictures of emails and websites, and use new newsletter sections
+* edit API drafts on mobile, respect Trash and set signatures per draft
+* expose per-page Zoom recording and summaries through the booking API
+
 ## 0.9.22 (2026-12-22)
 
 

@@ -3039,7 +3039,7 @@
       "post": {
         "operationId": "createMailboxAppPassword",
         "summary": "Create a mailbox app password",
-        "description": "Create a revocable IMAP, SMTP, and JMAP credential. A mailbox can have at most five active app passwords. The secret is returned once in the 201 response and is never stored by Shipmail. Expiration defaults to 90 days and cannot exceed one year. Idempotency-Key is rejected because replaying a cached plaintext secret would violate the one-time-secret guarantee.",
+        "description": "Create a revocable IMAP, SMTP, and JMAP credential. A mailbox can have at most 25 active app passwords. The secret is returned once in the 201 response and is never stored by Shipmail. Expiration defaults to 90 days and cannot exceed one year; `expires_at: null` never expires. Idempotency-Key is rejected because replaying a cached plaintext secret would violate the one-time-secret guarantee.",
         "tags": ["Mailboxes"],
         "x-rate-limit-tier": "write",
         "x-scope": "mailbox_credentials:write",
@@ -12221,6 +12221,757 @@
         }
       }
     },
+    "/audiences/{id}/design/preview": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/ResourceId"
+        }
+      ],
+      "post": {
+        "operationId": "previewAudienceDesign",
+        "summary": "Preview a design on a sample email",
+        "description": "Renders a sample email in a design that need not be saved. Returns its HTML, and pictures for desktop, phone and dark mode when views is set. Without design, the saved draft is shown. Pictures count towards 120 per hour for the organization, 1 for each view.",
+        "tags": ["Audiences"],
+        "x-rate-limit-tier": "read",
+        "x-scope": "audiences:read",
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "oauth2": ["audiences:read"]
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          },
+          {
+            "$ref": "#/components/parameters/ShipmailOrganization"
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewsletterDesignPreviewRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The sample email.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NewsletterDesignPreview"
+                }
+              }
+            }
+          },
+          "403": {
+            "$ref": "#/components/responses/AuthorizationError"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFoundError"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimitError"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailableError"
+          }
+        }
+      }
+    },
+    "/audiences/{id}/website": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/ResourceId"
+        }
+      ],
+      "get": {
+        "operationId": "getAudienceWebsite",
+        "summary": "Get an audience's newsletter website",
+        "description": "Returns every setting of the website and the design that readers see. Before the first save, saved is false and the values are the ones a first save starts from.",
+        "tags": ["Audiences"],
+        "x-rate-limit-tier": "read",
+        "x-scope": "audiences:read",
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "oauth2": ["audiences:read"]
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ShipmailOrganization"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The website.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NewsletterWebsite"
+                }
+              }
+            }
+          },
+          "403": {
+            "$ref": "#/components/responses/AuthorizationError"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFoundError"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimitError"
+          }
+        }
+      },
+      "patch": {
+        "operationId": "updateAudienceWebsite",
+        "summary": "Update an audience's newsletter website",
+        "description": "Changes only the fields sent. Null clears a field. On a published website, readers see the change at once. Use the preview endpoint to look at a change first. This never publishes or hides the website. While the audience has a published newsletter design, that design sets the fields in design_locked_fields, and a different value for one of them is refused.",
+        "tags": ["Audiences"],
+        "x-rate-limit-tier": "write",
+        "x-scope": "audiences:write",
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "oauth2": ["audiences:write"]
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          },
+          {
+            "$ref": "#/components/parameters/ShipmailOrganization"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateNewsletterWebsiteRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The website after the change.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NewsletterWebsite"
+                }
+              }
+            }
+          },
+          "403": {
+            "$ref": "#/components/responses/AuthorizationError"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFoundError"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimitError"
+          }
+        }
+      }
+    },
+    "/audiences/{id}/website/preview": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/ResourceId"
+        }
+      ],
+      "post": {
+        "operationId": "previewAudienceWebsite",
+        "summary": "Preview a website change",
+        "description": "Shows the website with a change and saves nothing. Returns a page that opens for 1 hour, and pictures of the home page when views is set. Pictures count towards 120 per hour for the organization, 1 for each view.",
+        "tags": ["Audiences"],
+        "x-rate-limit-tier": "read",
+        "x-scope": "audiences:read",
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "oauth2": ["audiences:read"]
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          },
+          {
+            "$ref": "#/components/parameters/ShipmailOrganization"
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewsletterWebsitePreviewRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The preview.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NewsletterWebsitePreview"
+                }
+              }
+            }
+          },
+          "403": {
+            "$ref": "#/components/responses/AuthorizationError"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFoundError"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimitError"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailableError"
+          }
+        }
+      }
+    },
+    "/audiences/{id}/website/publish": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/ResourceId"
+        }
+      ],
+      "post": {
+        "operationId": "publishAudienceWebsite",
+        "summary": "Publish an audience's newsletter website",
+        "description": "Puts the website online with its saved settings. Its public issues become readable at url.",
+        "tags": ["Audiences"],
+        "x-rate-limit-tier": "write",
+        "x-scope": "audiences:write",
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "oauth2": ["audiences:write"]
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          },
+          {
+            "$ref": "#/components/parameters/ShipmailOrganization"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The published website.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NewsletterWebsite"
+                }
+              }
+            }
+          },
+          "403": {
+            "$ref": "#/components/responses/AuthorizationError"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFoundError"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimitError"
+          }
+        }
+      }
+    },
+    "/audiences/{id}/website/unpublish": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/ResourceId"
+        }
+      ],
+      "post": {
+        "operationId": "unpublishAudienceWebsite",
+        "summary": "Hide an audience's newsletter website",
+        "description": "Takes the website offline and keeps its settings.",
+        "tags": ["Audiences"],
+        "x-rate-limit-tier": "write",
+        "x-scope": "audiences:write",
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "oauth2": ["audiences:write"]
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          },
+          {
+            "$ref": "#/components/parameters/ShipmailOrganization"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The hidden website.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NewsletterWebsite"
+                }
+              }
+            }
+          },
+          "403": {
+            "$ref": "#/components/responses/AuthorizationError"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFoundError"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimitError"
+          }
+        }
+      }
+    },
+    "/audiences/{id}/website/domain": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/ResourceId"
+        }
+      ],
+      "put": {
+        "operationId": "setAudienceWebsiteDomain",
+        "summary": "Connect a domain to a website",
+        "description": "Serves the website on a domain you own, such as news.example.com. The response lists the DNS records to add under domain. Needs a paid plan.",
+        "tags": ["Audiences"],
+        "x-rate-limit-tier": "write",
+        "x-scope": "audiences:write",
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "oauth2": ["audiences:write"]
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          },
+          {
+            "$ref": "#/components/parameters/ShipmailOrganization"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SetNewsletterWebsiteDomainRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The website, with the DNS records to add.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NewsletterWebsite"
+                }
+              }
+            }
+          },
+          "403": {
+            "$ref": "#/components/responses/AuthorizationError"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFoundError"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimitError"
+          }
+        }
+      },
+      "delete": {
+        "operationId": "removeAudienceWebsiteDomain",
+        "summary": "Disconnect a website's domain",
+        "description": "Stops serving the website on its own domain. Its Shipmail address keeps working.",
+        "tags": ["Audiences"],
+        "x-rate-limit-tier": "write",
+        "x-scope": "audiences:write",
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "oauth2": ["audiences:write"]
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ShipmailOrganization"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The website without its own domain.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NewsletterWebsite"
+                }
+              }
+            }
+          },
+          "403": {
+            "$ref": "#/components/responses/AuthorizationError"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFoundError"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimitError"
+          }
+        }
+      }
+    },
+    "/audiences/{id}/website/domain/check": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/ResourceId"
+        }
+      ],
+      "post": {
+        "operationId": "checkAudienceWebsiteDomain",
+        "summary": "Check a website's DNS records",
+        "description": "Looks up the DNS records of the website's own domain now and returns the new status.",
+        "tags": ["Audiences"],
+        "x-rate-limit-tier": "write",
+        "x-scope": "audiences:write",
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "oauth2": ["audiences:write"]
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          },
+          {
+            "$ref": "#/components/parameters/ShipmailOrganization"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The website with the domain's current status.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NewsletterWebsite"
+                }
+              }
+            }
+          },
+          "403": {
+            "$ref": "#/components/responses/AuthorizationError"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFoundError"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimitError"
+          }
+        }
+      }
+    },
+    "/audiences/{id}/authors": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/ResourceId"
+        }
+      ],
+      "get": {
+        "operationId": "listAudienceAuthors",
+        "summary": "List an audience's authors",
+        "description": "Returns the people an issue can be by. Set one as author_id on a newsletter.",
+        "tags": ["Audiences"],
+        "x-rate-limit-tier": "read",
+        "x-scope": "audiences:read",
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "oauth2": ["audiences:read"]
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ShipmailOrganization"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The authors.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": ["data"],
+                  "properties": {
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/NewsletterAuthor"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "$ref": "#/components/responses/AuthorizationError"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFoundError"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimitError"
+          }
+        }
+      },
+      "post": {
+        "operationId": "createAudienceAuthor",
+        "summary": "Create an author",
+        "description": "Adds a person an issue can be by, with a name and a photo.",
+        "tags": ["Audiences"],
+        "x-rate-limit-tier": "write",
+        "x-scope": "audiences:write",
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "oauth2": ["audiences:write"]
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          },
+          {
+            "$ref": "#/components/parameters/ShipmailOrganization"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateNewsletterAuthorRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "The new author.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NewsletterAuthor"
+                }
+              }
+            }
+          },
+          "403": {
+            "$ref": "#/components/responses/AuthorizationError"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFoundError"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimitError"
+          }
+        }
+      }
+    },
+    "/audiences/{id}/authors/{authorId}": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/ResourceId"
+        },
+        {
+          "name": "authorId",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "patch": {
+        "operationId": "updateAudienceAuthor",
+        "summary": "Update an author",
+        "description": "Changes only the fields sent. Issues already sent keep the name they were sent with.",
+        "tags": ["Audiences"],
+        "x-rate-limit-tier": "write",
+        "x-scope": "audiences:write",
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "oauth2": ["audiences:write"]
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          },
+          {
+            "$ref": "#/components/parameters/ShipmailOrganization"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateNewsletterAuthorRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The author after the change.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NewsletterAuthor"
+                }
+              }
+            }
+          },
+          "403": {
+            "$ref": "#/components/responses/AuthorizationError"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFoundError"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimitError"
+          }
+        }
+      },
+      "delete": {
+        "operationId": "deleteAudienceAuthor",
+        "summary": "Delete an author",
+        "description": "Deletes the author. Issues by this author show the website's own author.",
+        "tags": ["Audiences"],
+        "x-rate-limit-tier": "write",
+        "x-scope": "audiences:write",
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "oauth2": ["audiences:write"]
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ShipmailOrganization"
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Deleted."
+          },
+          "403": {
+            "$ref": "#/components/responses/AuthorizationError"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFoundError"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimitError"
+          }
+        }
+      }
+    },
     "/audiences/{id}/feed": {
       "parameters": [
         {
@@ -13501,7 +14252,7 @@
       "post": {
         "operationId": "createNewsletterDomain",
         "summary": "Create a newsletter domain",
-        "description": "Set up a newsletter sending subdomain of a domain you own. The response carries the domain's status and dns_records: publish those records at your DNS host, then call POST /newsletter-domains/{id}/verify. Sending a request again for a setup that stopped part way resumes it. The API key's person must be an Owner or Administrator with access to every mailbox, and a key limited to mailboxes, domains or audiences is refused.",
+        "description": "Set up a newsletter sending subdomain of a domain you own, or explicitly select its root domain. The response carries the domain's status and dns_records: publish those records manually at your DNS host, then call POST /newsletter-domains/{id}/verify. A Shipmail-hosted root uses its existing mailbox bounce setup. An external root uses bounce.<root_domain> for MAIL FROM. This endpoint does not apply DNS records or use Domain Connect. Sending a request again for a setup that stopped part way resumes it. The API key's person must be an Owner or Administrator with access to every mailbox, and a key limited to mailboxes, domains or audiences is refused.",
         "tags": ["Newsletters"],
         "x-rate-limit-tier": "write",
         "x-scope": "newsletters:write",
@@ -14826,6 +15577,179 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/NewsletterPreview"
+                }
+              }
+            }
+          },
+          "403": {
+            "$ref": "#/components/responses/AuthorizationError"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFoundError"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimitError"
+          }
+        }
+      }
+    },
+    "/newsletters/{id}/preview/images": {
+      "post": {
+        "operationId": "previewNewsletterImages",
+        "summary": "Get pictures of a newsletter",
+        "description": "Takes pictures of the email as a sample subscriber receives it, on desktop, on a phone or in dark mode. A tall email comes in parts of 1,500 pixels. A real subscriber's copy is not offered. Pictures count towards 120 per hour for the organization, 1 for each view.",
+        "tags": ["Newsletters"],
+        "x-rate-limit-tier": "read",
+        "x-scope": "newsletters:read",
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "oauth2": ["newsletters:read"]
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          },
+          {
+            "$ref": "#/components/parameters/ShipmailOrganization"
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewsletterPreviewImagesRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The pictures.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NewsletterPreviewImages"
+                }
+              }
+            }
+          },
+          "403": {
+            "$ref": "#/components/responses/AuthorizationError"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFoundError"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimitError"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailableError"
+          }
+        }
+      }
+    },
+    "/newsletters/starting-points": {
+      "get": {
+        "operationId": "listNewsletterStartingPoints",
+        "summary": "List designs, layouts, templates and sections to start from",
+        "description": "Lists what an issue or a design can start from. Ask for one by id to get its blocks or its design. A key limited to some audiences can read designs and layouts, not the organization's saved templates and sections.",
+        "tags": ["Newsletters"],
+        "x-rate-limit-tier": "read",
+        "x-scope": "newsletters:read",
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "oauth2": ["newsletters:read"]
+          }
+        ],
+        "parameters": [
+          {
+            "name": "kind",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": ["designs", "layouts", "templates", "sections"]
+            },
+            "description": "designs: 6 complete designs. layouts: ready-made sets of blocks. templates and sections: the ones your organization saved."
+          },
+          {
+            "name": "id",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "maxLength": 80
+            },
+            "description": "Return only this one, with its blocks or design."
+          },
+          {
+            "name": "audience_id",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "description": "Keeps this audience's logo and accent colour in the designs."
+          },
+          {
+            "name": "cover",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": ["agentic", "saas", "playful", "developer"]
+            },
+            "description": "Gives a layout this illustrated cover."
+          },
+          {
+            "name": "language",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": ["en", "fr", "es"],
+              "default": "en"
+            },
+            "description": "The language of the names and the sample text."
+          },
+          {
+            "$ref": "#/components/parameters/ShipmailOrganization"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The starting points.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": ["data"],
+                  "properties": {
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/NewsletterStartingPoint"
+                      }
+                    }
+                  }
                 }
               }
             }
@@ -20238,6 +21162,8 @@
           "follow_up_message",
           "created_at",
           "updated_at",
+          "zoom_cloud_recording",
+          "zoom_meeting_summary",
           "last_bookable_date",
           "redirect_url"
         ],
@@ -20403,6 +21329,14 @@
             "maxItems": 3,
             "uniqueItems": true,
             "description": "All reminder offsets in configured order."
+          },
+          "zoom_cloud_recording": {
+            "type": "boolean",
+            "description": "Ask Zoom to automatically record new meetings in the cloud. True requires Zoom on this page. False leaves Zoom defaults in effect."
+          },
+          "zoom_meeting_summary": {
+            "type": "boolean",
+            "description": "Ask Zoom AI Companion to start a summary for each new meeting. True requires Zoom on this page. False leaves Zoom defaults in effect."
           },
           "last_bookable_date": {
             "type": ["string", "null"],
@@ -20830,6 +21764,14 @@
             "description": "The follow-up email's text. Required when follow_up_minutes_after is set.",
             "default": null
           },
+          "zoom_cloud_recording": {
+            "type": "boolean",
+            "description": "Ask Zoom to automatically record new meetings in the cloud. True requires Zoom on this page. False leaves Zoom defaults in effect."
+          },
+          "zoom_meeting_summary": {
+            "type": "boolean",
+            "description": "Ask Zoom AI Companion to start a summary for each new meeting. True requires Zoom on this page. False leaves Zoom defaults in effect."
+          },
           "last_bookable_date": {
             "type": ["string", "null"],
             "format": "date",
@@ -21131,6 +22073,14 @@
             "type": ["string", "null"],
             "maxLength": 2000,
             "description": "The follow-up email's text. Required when follow_up_minutes_after is set."
+          },
+          "zoom_cloud_recording": {
+            "type": "boolean",
+            "description": "Ask Zoom to automatically record new meetings in the cloud. True requires Zoom on this page. False leaves Zoom defaults in effect."
+          },
+          "zoom_meeting_summary": {
+            "type": "boolean",
+            "description": "Ask Zoom AI Companion to start a summary for each new meeting. True requires Zoom on this page. False leaves Zoom defaults in effect."
           },
           "last_bookable_date": {
             "type": ["string", "null"],
@@ -22287,9 +23237,9 @@
             "maxLength": 100
           },
           "expires_at": {
-            "type": "string",
+            "type": ["string", "null"],
             "format": "date-time",
-            "description": "Optional expiry. Defaults to 90 days and cannot exceed one year."
+            "description": "Optional expiry, up to one year ahead. Null never expires. Defaults to 90 days."
           },
           "allowed_cidrs": {
             "type": "array",
@@ -27324,6 +28274,10 @@
         ],
         "description": "A new message. Total recipients (to + cc + bcc) must not exceed 50. Threading fields such as in_reply_to are not accepted.",
         "properties": {
+          "add_signature": {
+            "type": "boolean",
+            "description": "Set false to suppress the automatic signature for this draft. Set true to include the current mailbox signature. Omit to keep the default on creation or the existing choice on update."
+          },
           "to": {
             "type": "array",
             "items": {
@@ -27392,6 +28346,10 @@
         "minProperties": 1,
         "description": "Name only what changes. text or html replaces the whole body. Files stay unless attachments is given.",
         "properties": {
+          "add_signature": {
+            "type": "boolean",
+            "description": "Set false to suppress the automatic signature for this draft. Set true to include the current mailbox signature. Omit to keep the default on creation or the existing choice on update."
+          },
           "to": {
             "type": "array",
             "minItems": 1,
@@ -27580,6 +28538,10 @@
           }
         ],
         "properties": {
+          "add_signature": {
+            "type": "boolean",
+            "description": "Set false to suppress the automatic signature for this draft. Set true to include the current mailbox signature. Omit to keep the default on creation or the existing choice on update."
+          },
           "text": {
             "type": "string",
             "maxLength": 256000,
@@ -27631,10 +28593,17 @@
           },
           {
             "required": ["quote_history"]
+          },
+          {
+            "required": ["add_signature"]
           }
         ],
-        "description": "The new body replaces the old one. html alone derives the text part; text alone makes a plain-text draft. Send html, text, attachments or quote_history; without html and text the body stays. Recipients, subject and reply headers stay derived from the source message. Any change, quote_history alone included, saves a new stored draft, so an earlier content_sha256 no longer matches.",
+        "description": "The new body replaces the old one. html alone derives the text part; text alone makes a plain-text draft. Send html, text, attachments, add_signature or quote_history. You can change the signature alone. Recipients, subject and reply headers stay derived from the source message. Any change, quote_history alone included, saves a new stored draft, so an earlier content_sha256 no longer matches.",
         "properties": {
+          "add_signature": {
+            "type": "boolean",
+            "description": "Set false to suppress the automatic signature for this draft. Set true to include the current mailbox signature. Omit to keep the default on creation or the existing choice on update."
+          },
           "text": {
             "type": "string",
             "maxLength": 256000,
@@ -29403,7 +30372,8 @@
             "format": "email"
           },
           "mail_from_domain": {
-            "type": "string"
+            "type": ["string", "null"],
+            "description": "The MAIL FROM subdomain. Null when a Shipmail-hosted root domain uses its existing mailbox MAIL FROM setup; an external root uses bounce.<root_domain>."
           },
           "reply_to_address": {
             "type": ["string", "null"]
@@ -29491,9 +30461,9 @@
             "description": "The domain you own, e.g. example.com."
           },
           "subdomain": {
-            "type": "string",
+            "type": ["string", "null"],
             "default": "news",
-            "description": "A label under root_domain (news, updates, announce, hello or your own) or the full subdomain name."
+            "description": "A label under root_domain (news, updates, announce, hello or your own) or the full subdomain name. Omit for news. Send null to select the root domain."
           },
           "from_local_part": {
             "type": "string",
@@ -29665,7 +30635,8 @@
           "send_limit",
           "held_count",
           "subject_b",
-          "subject_test_winner"
+          "subject_test_winner",
+          "author_id"
         ],
         "properties": {
           "object": {
@@ -29903,6 +30874,17 @@
           },
           "content_changed_since_test_send": {
             "type": "boolean"
+          },
+          "author_id": {
+            "type": ["string", "null"],
+            "description": "The audience author the issue is by. Null shows the website's own author."
+          },
+          "removed_html": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "What Shipmail takes out of the custom HTML before it sends, for example `position: absolute` or `<form>`. Empty when nothing is removed. Not in list responses."
           }
         }
       },
@@ -29938,7 +30920,8 @@
           "send_window_hours": {
             "type": "integer",
             "minimum": 1,
-            "maximum": 24
+            "maximum": 24,
+            "description": "Hours to spread the send over. 6, also when omitted, is the default pace: at least 500 emails an hour, so lists under 3,000 finish sooner. Any other value spreads the send over up to that many hours, at 50 an hour or more."
           },
           "archive_visibility": {
             "type": "string",
@@ -30012,6 +30995,11 @@
             "minimum": 1,
             "maximum": 72,
             "default": 4
+          },
+          "author_id": {
+            "type": ["string", "null"],
+            "maxLength": 80,
+            "description": "An author of the audience, from its authors endpoint. Null shows the website's own author."
           }
         }
       },
@@ -30047,7 +31035,8 @@
           "send_window_hours": {
             "type": "integer",
             "minimum": 1,
-            "maximum": 24
+            "maximum": 24,
+            "description": "Hours to spread the send over. 6, also when omitted, is the default pace: at least 500 emails an hour, so lists under 3,000 finish sooner. Any other value spreads the send over up to that many hours, at 50 an hour or more."
           },
           "archive_visibility": {
             "type": "string",
@@ -30119,6 +31108,11 @@
             "minimum": 1,
             "maximum": 72,
             "default": 4
+          },
+          "author_id": {
+            "type": ["string", "null"],
+            "maxLength": 80,
+            "description": "An author of the audience, from its authors endpoint. Omit to keep it. Null shows the website's own author."
           }
         }
       },
@@ -30361,6 +31355,30 @@
                 "enum": [1, 2, 3],
                 "default": 2
               },
+              "cover_image_url": {
+                "type": "string",
+                "format": "uri",
+                "maxLength": 2048,
+                "description": "An HTTPS picture for the cover, in place of its illustration. Needs cover."
+              },
+              "size": {
+                "type": "string",
+                "enum": ["small", "medium", "large", "xlarge"],
+                "description": "Display size, apart from the level. Not with cover."
+              },
+              "align": {
+                "type": "string",
+                "enum": ["left", "center", "right"],
+                "description": "Not with cover."
+              },
+              "eyebrow": {
+                "type": ["string", "null"],
+                "maxLength": 80,
+                "description": "A short line above the heading. Not with cover."
+              },
+              "background": {
+                "$ref": "#/components/schemas/NewsletterBlockBackground"
+              },
               "visibility": {
                 "$ref": "#/components/schemas/NewsletterBlockVisibility"
               }
@@ -30380,6 +31398,127 @@
                 "minLength": 1,
                 "maxLength": 10000,
                 "description": "Bare text or sanitized inline HTML. Allowed tags: a, b, br, code, em, i, p, s, span, strong, and u. Use p or br for line breaks and HTML entities for literal tag-like text."
+              },
+              "size": {
+                "type": "string",
+                "enum": ["small", "large"],
+                "description": "Missing: the design's text size."
+              },
+              "align": {
+                "type": "string",
+                "enum": ["left", "center", "right"]
+              },
+              "background": {
+                "$ref": "#/components/schemas/NewsletterBlockBackground"
+              },
+              "visibility": {
+                "$ref": "#/components/schemas/NewsletterBlockVisibility"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["type", "title"],
+            "properties": {
+              "type": {
+                "type": "string",
+                "const": "hero"
+              },
+              "eyebrow": {
+                "type": ["string", "null"],
+                "maxLength": 80,
+                "description": "A short line above the title."
+              },
+              "title": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 200
+              },
+              "body": {
+                "type": ["string", "null"],
+                "maxLength": 10000,
+                "description": "Bare text or sanitized inline HTML."
+              },
+              "image_url": {
+                "type": ["string", "null"],
+                "format": "uri",
+                "maxLength": 2048,
+                "description": "Hosted HTTPS image URL."
+              },
+              "alt": {
+                "type": ["string", "null"],
+                "maxLength": 300,
+                "description": "Image alt text."
+              },
+              "image_position": {
+                "type": "string",
+                "enum": ["right", "below"],
+                "default": "right"
+              },
+              "align": {
+                "type": "string",
+                "enum": ["left", "center"],
+                "default": "left"
+              },
+              "button_label": {
+                "type": ["string", "null"],
+                "maxLength": 120,
+                "description": "Needs button_url."
+              },
+              "button_url": {
+                "type": ["string", "null"],
+                "maxLength": 2048,
+                "description": "Absolute http, https, or mailto URL. Needs button_label."
+              },
+              "background": {
+                "$ref": "#/components/schemas/NewsletterBlockBackground"
+              },
+              "visibility": {
+                "$ref": "#/components/schemas/NewsletterBlockVisibility"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["type", "items"],
+            "properties": {
+              "type": {
+                "type": "string",
+                "const": "stats"
+              },
+              "items": {
+                "type": "array",
+                "minItems": 2,
+                "maxItems": 4,
+                "description": "2 to 4 numbers side by side.",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["value", "label"],
+                  "properties": {
+                    "value": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 12,
+                      "description": "For example 4,200 or 98%."
+                    },
+                    "label": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 80
+                    }
+                  }
+                }
+              },
+              "align": {
+                "type": "string",
+                "enum": ["left", "center"],
+                "default": "center"
+              },
+              "background": {
+                "$ref": "#/components/schemas/NewsletterBlockBackground"
               },
               "visibility": {
                 "$ref": "#/components/schemas/NewsletterBlockVisibility"
@@ -30409,6 +31548,9 @@
                   "maxLength": 10000,
                   "description": "Bare text or sanitized inline HTML. Allowed tags: a, b, br, code, em, i, p, s, span, strong, and u."
                 }
+              },
+              "background": {
+                "$ref": "#/components/schemas/NewsletterBlockBackground"
               },
               "visibility": {
                 "$ref": "#/components/schemas/NewsletterBlockVisibility"
@@ -30440,6 +31582,9 @@
                 "enum": ["accent", "info", "warning", "success", "surface"],
                 "default": "accent"
               },
+              "background": {
+                "$ref": "#/components/schemas/NewsletterBlockBackground"
+              },
               "visibility": {
                 "$ref": "#/components/schemas/NewsletterBlockVisibility"
               }
@@ -30456,7 +31601,7 @@
               },
               "color_role": {
                 "type": "string",
-                "enum": ["accent", "text"],
+                "enum": ["accent", "text", "highlight"],
                 "description": "Overrides the audience design's button color role."
               },
               "label": {
@@ -30475,6 +31620,9 @@
                 "enum": ["left", "center", "right"],
                 "default": "left",
                 "description": "Horizontal alignment of the button."
+              },
+              "background": {
+                "$ref": "#/components/schemas/NewsletterBlockBackground"
               },
               "visibility": {
                 "$ref": "#/components/schemas/NewsletterBlockVisibility"
@@ -30520,10 +31668,26 @@
                     "pattern": "^https://",
                     "maxLength": 2048
                   },
-                  "x": { "type": "number", "minimum": 0, "exclusiveMaximum": 1 },
-                  "y": { "type": "number", "minimum": 0, "exclusiveMaximum": 1 },
-                  "width": { "type": "number", "exclusiveMinimum": 0, "maximum": 1 },
-                  "height": { "type": "number", "exclusiveMinimum": 0, "maximum": 1 }
+                  "x": {
+                    "type": "number",
+                    "minimum": 0,
+                    "exclusiveMaximum": 1
+                  },
+                  "y": {
+                    "type": "number",
+                    "minimum": 0,
+                    "exclusiveMaximum": 1
+                  },
+                  "width": {
+                    "type": "number",
+                    "exclusiveMinimum": 0,
+                    "maximum": 1
+                  },
+                  "height": {
+                    "type": "number",
+                    "exclusiveMinimum": 0,
+                    "maximum": 1
+                  }
                 }
               },
               "align": {
@@ -30546,6 +31710,9 @@
                 "type": ["string", "null"],
                 "maxLength": 2048,
                 "description": "Optional absolute http, https, or mailto caption link."
+              },
+              "background": {
+                "$ref": "#/components/schemas/NewsletterBlockBackground"
               },
               "visibility": {
                 "$ref": "#/components/schemas/NewsletterBlockVisibility"
@@ -30577,6 +31744,9 @@
                 "minLength": 1,
                 "maxLength": 160,
                 "description": "Video link label."
+              },
+              "background": {
+                "$ref": "#/components/schemas/NewsletterBlockBackground"
               },
               "visibility": {
                 "$ref": "#/components/schemas/NewsletterBlockVisibility"
@@ -30859,6 +32029,9 @@
                   }
                 }
               },
+              "background": {
+                "$ref": "#/components/schemas/NewsletterBlockBackground"
+              },
               "visibility": {
                 "$ref": "#/components/schemas/NewsletterBlockVisibility"
               }
@@ -30903,6 +32076,9 @@
                 "type": "string",
                 "enum": ["large", "compact", "text"],
                 "default": "large"
+              },
+              "background": {
+                "$ref": "#/components/schemas/NewsletterBlockBackground"
               },
               "visibility": {
                 "$ref": "#/components/schemas/NewsletterBlockVisibility"
@@ -30969,6 +32145,9 @@
                 "type": "string",
                 "enum": ["left", "above"],
                 "default": "left"
+              },
+              "background": {
+                "$ref": "#/components/schemas/NewsletterBlockBackground"
               },
               "visibility": {
                 "$ref": "#/components/schemas/NewsletterBlockVisibility"
@@ -31049,6 +32228,9 @@
                 "enum": [1, 2],
                 "default": 1
               },
+              "background": {
+                "$ref": "#/components/schemas/NewsletterBlockBackground"
+              },
               "visibility": {
                 "$ref": "#/components/schemas/NewsletterBlockVisibility"
               }
@@ -31116,6 +32298,9 @@
                 "type": "string",
                 "enum": ["stack", "grid"],
                 "default": "stack"
+              },
+              "background": {
+                "$ref": "#/components/schemas/NewsletterBlockBackground"
               },
               "visibility": {
                 "$ref": "#/components/schemas/NewsletterBlockVisibility"
@@ -31227,6 +32412,9 @@
                 "type": "boolean",
                 "default": true
               },
+              "background": {
+                "$ref": "#/components/schemas/NewsletterBlockBackground"
+              },
               "visibility": {
                 "$ref": "#/components/schemas/NewsletterBlockVisibility"
               }
@@ -31274,6 +32462,9 @@
                   }
                 }
               },
+              "background": {
+                "$ref": "#/components/schemas/NewsletterBlockBackground"
+              },
               "visibility": {
                 "$ref": "#/components/schemas/NewsletterBlockVisibility"
               }
@@ -31299,6 +32490,14 @@
                 "maxLength": 10000,
                 "description": "Optional quote citation."
               },
+              "variant": {
+                "type": "string",
+                "enum": ["bar", "large"],
+                "description": "large shows the quote as a centred statement."
+              },
+              "background": {
+                "$ref": "#/components/schemas/NewsletterBlockBackground"
+              },
               "visibility": {
                 "$ref": "#/components/schemas/NewsletterBlockVisibility"
               }
@@ -31312,6 +32511,9 @@
               "type": {
                 "type": "string",
                 "const": "divider"
+              },
+              "background": {
+                "$ref": "#/components/schemas/NewsletterBlockBackground"
               },
               "visibility": {
                 "$ref": "#/components/schemas/NewsletterBlockVisibility"
@@ -31333,6 +32535,9 @@
                 "maximum": 80,
                 "default": 24
               },
+              "background": {
+                "$ref": "#/components/schemas/NewsletterBlockBackground"
+              },
               "visibility": {
                 "$ref": "#/components/schemas/NewsletterBlockVisibility"
               }
@@ -31353,6 +32558,9 @@
                 "maxLength": 10000,
                 "description": "Code text."
               },
+              "background": {
+                "$ref": "#/components/schemas/NewsletterBlockBackground"
+              },
               "visibility": {
                 "$ref": "#/components/schemas/NewsletterBlockVisibility"
               }
@@ -31372,6 +32580,9 @@
                 "type": "string",
                 "pattern": "^nwsevt_[0-9a-z]{24}$",
                 "description": "A newsletter event (nwsevt_)."
+              },
+              "background": {
+                "$ref": "#/components/schemas/NewsletterBlockBackground"
               },
               "visibility": {
                 "$ref": "#/components/schemas/NewsletterBlockVisibility"
@@ -31416,6 +32627,9 @@
                 "type": "boolean",
                 "default": true
               },
+              "background": {
+                "$ref": "#/components/schemas/NewsletterBlockBackground"
+              },
               "visibility": {
                 "$ref": "#/components/schemas/NewsletterBlockVisibility"
               }
@@ -31435,6 +32649,9 @@
                 "minLength": 1,
                 "maxLength": 250000,
                 "description": "Custom email-safe HTML fragment."
+              },
+              "background": {
+                "$ref": "#/components/schemas/NewsletterBlockBackground"
               },
               "visibility": {
                 "$ref": "#/components/schemas/NewsletterBlockVisibility"
@@ -31544,6 +32761,13 @@
           },
           "message": {
             "type": "string"
+          },
+          "removed": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "What Shipmail takes out of the custom HTML, on an unsupported_html_removed warning."
           }
         }
       },
@@ -31562,8 +32786,7 @@
                   {
                     "type": "null"
                   }
-                ],
-                "description": "HTTPS logo URL or null."
+                ]
               },
               "logoWidth": {
                 "type": "integer",
@@ -31711,6 +32934,28 @@
                   }
                 },
                 "required": ["light"]
+              },
+              "highlight": {
+                "type": "object",
+                "properties": {
+                  "light": {
+                    "type": "string",
+                    "pattern": "^#[0-9a-fA-F]{6}$"
+                  },
+                  "dark": {
+                    "default": null,
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "pattern": "^#[0-9a-fA-F]{6}$"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  }
+                },
+                "required": ["light"]
               }
             },
             "required": ["accent", "text", "muted", "background", "surface", "border"]
@@ -31813,7 +33058,7 @@
               },
               "buttonColor": {
                 "type": "string",
-                "enum": ["accent", "text"]
+                "enum": ["accent", "text", "highlight"]
               },
               "dividerStyle": {
                 "type": "string",
@@ -32459,7 +33704,8 @@
           "send_window_hours": {
             "type": "integer",
             "minimum": 1,
-            "maximum": 24
+            "maximum": 24,
+            "description": "Hours to spread the send over. 6, also when omitted, is the default pace: at least 500 emails an hour, so lists under 3,000 finish sooner. Any other value spreads the send over up to that many hours, at 50 an hour or more."
           },
           "archive_visibility": {
             "type": "string",
@@ -36018,6 +37264,14 @@
             "type": "string",
             "description": "URL slug, lowercase letters, numbers, and hyphens."
           },
+          "zoom_cloud_recording": {
+            "type": "boolean",
+            "description": "Ask Zoom to automatically record new meetings in the cloud. True requires Zoom on this page. False leaves Zoom defaults in effect."
+          },
+          "zoom_meeting_summary": {
+            "type": "boolean",
+            "description": "Ask Zoom AI Companion to start a summary for each new meeting. True requires Zoom on this page. False leaves Zoom defaults in effect."
+          },
           "last_bookable_date": {
             "type": ["string", "null"],
             "format": "date",
@@ -36031,6 +37285,1536 @@
             "description": "HTTPS destination after a successful booking. Requires a paid plan or trial. Null selects the Shipmail confirmation page."
           }
         }
+      },
+      "NewsletterWebsiteDesign": {
+        "type": "object",
+        "properties": {
+          "accent": {
+            "anyOf": [
+              {
+                "type": "string",
+                "const": "ink"
+              },
+              {
+                "type": "string",
+                "pattern": "^#[0-9a-f]{6}$"
+              }
+            ],
+            "description": "'ink' follows the text colour, or a #rrggbb colour."
+          },
+          "background": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": ["paper", "white", "cream", "gray"]
+              },
+              {
+                "type": "string",
+                "pattern": "^#[0-9a-f]{6}$"
+              }
+            ]
+          },
+          "heading_font": {
+            "type": "string",
+            "enum": [
+              "system",
+              "host-grotesk",
+              "inter",
+              "geist",
+              "instrument-sans",
+              "source-serif",
+              "newsreader",
+              "lora",
+              "fraunces",
+              "jetbrains-mono"
+            ]
+          },
+          "body_font": {
+            "type": "string",
+            "enum": [
+              "system",
+              "host-grotesk",
+              "inter",
+              "geist",
+              "instrument-sans",
+              "source-serif",
+              "newsreader",
+              "lora",
+              "fraunces",
+              "jetbrains-mono"
+            ]
+          },
+          "heading_size": {
+            "type": "string",
+            "enum": ["large", "medium", "small"]
+          },
+          "heading_weight": {
+            "type": "string",
+            "enum": ["regular", "semibold", "bold"]
+          },
+          "heading_color": {
+            "type": "string",
+            "enum": ["text", "muted", "accent"]
+          },
+          "corners": {
+            "type": "string",
+            "enum": ["round", "soft", "square"]
+          },
+          "width": {
+            "type": "string",
+            "enum": ["narrow", "wide"]
+          },
+          "layout": {
+            "type": "string",
+            "enum": ["cards", "list", "posts"],
+            "description": "Home page: cover cards, a plain list, or whole issues one after another."
+          },
+          "color_mode": {
+            "type": "string",
+            "enum": ["auto", "light", "dark"]
+          },
+          "dark_background": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^#[0-9a-f]{6}$"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "dark_accent": {
+            "anyOf": [
+              {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "const": "ink"
+                  },
+                  {
+                    "type": "string",
+                    "pattern": "^#[0-9a-f]{6}$"
+                  }
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "reader_mode_switch": {
+            "type": "boolean"
+          },
+          "header_style": {
+            "type": "string",
+            "enum": ["logo-and-title", "logo-only"]
+          },
+          "nav_archive": {
+            "type": "boolean"
+          },
+          "nav_about": {
+            "type": "boolean"
+          },
+          "nav_rss": {
+            "type": "boolean"
+          },
+          "logo_url": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 2048
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "show_author_card": {
+            "type": "boolean",
+            "description": "Needs an author name, a bio and a photo."
+          },
+          "show_signup": {
+            "type": "boolean"
+          },
+          "signup_note": {
+            "type": "string",
+            "maxLength": 140,
+            "description": "Empty: the automatic line."
+          },
+          "show_signup_note": {
+            "type": "boolean"
+          },
+          "about_url": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 2048
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "footer_text": {
+            "type": "string",
+            "maxLength": 200,
+            "description": "Empty: the copyright line."
+          },
+          "footer_rss": {
+            "type": "boolean"
+          },
+          "show_shipmail_badge": {
+            "type": "boolean",
+            "description": "False hides the badge only while can_hide_shipmail_badge is true."
+          }
+        },
+        "required": [
+          "accent",
+          "background",
+          "heading_font",
+          "body_font",
+          "heading_size",
+          "heading_weight",
+          "heading_color",
+          "corners",
+          "width",
+          "layout",
+          "color_mode",
+          "dark_background",
+          "dark_accent",
+          "reader_mode_switch",
+          "header_style",
+          "nav_archive",
+          "nav_about",
+          "nav_rss",
+          "logo_url",
+          "show_author_card",
+          "show_signup",
+          "signup_note",
+          "show_signup_note",
+          "about_url",
+          "footer_text",
+          "footer_rss",
+          "show_shipmail_badge"
+        ]
+      },
+      "NewsletterPreviewImage": {
+        "type": "object",
+        "properties": {
+          "view": {
+            "type": "string",
+            "enum": ["desktop", "phone", "dark"]
+          },
+          "part": {
+            "type": "integer",
+            "description": "A tall page comes in parts, numbered from 1, top to bottom."
+          },
+          "parts": {
+            "type": "integer"
+          },
+          "width": {
+            "type": "integer"
+          },
+          "height": {
+            "type": "integer"
+          },
+          "mime_type": {
+            "type": "string"
+          },
+          "data": {
+            "type": "string",
+            "description": "The picture, base64-encoded."
+          }
+        },
+        "required": ["view", "part", "parts", "width", "height", "mime_type", "data"]
+      },
+      "UpdateNewsletterWebsiteRequest": {
+        "type": "object",
+        "properties": {
+          "slug": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 40
+          },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 120
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 500
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "author": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "maxLength": 120
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "photo_url": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "maxLength": 2048
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "bio": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "maxLength": 1000
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "links": {
+                "description": "Replaces every link. One per platform, except website.",
+                "maxItems": 12,
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "platform": {
+                      "type": "string",
+                      "enum": [
+                        "website",
+                        "x",
+                        "linkedin",
+                        "instagram",
+                        "youtube",
+                        "bluesky",
+                        "threads",
+                        "tiktok",
+                        "github",
+                        "mastodon",
+                        "substack",
+                        "medium"
+                      ]
+                    },
+                    "url": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 2048,
+                      "description": "A profile URL, or the handle on the platform."
+                    },
+                    "label": {
+                      "description": "For platform website only.",
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 60
+                    }
+                  },
+                  "required": ["platform", "url"]
+                }
+              }
+            },
+            "additionalProperties": false
+          },
+          "language": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "en",
+                  "fr",
+                  "es",
+                  "de",
+                  "it",
+                  "pt",
+                  "nl",
+                  "sv",
+                  "da",
+                  "nb",
+                  "fi",
+                  "pl",
+                  "cs",
+                  "ro",
+                  "hu",
+                  "tr",
+                  "el",
+                  "ru",
+                  "uk",
+                  "ar",
+                  "he",
+                  "hi",
+                  "ja",
+                  "ko",
+                  "zh"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "analytics": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "provider": {
+                    "type": "string",
+                    "enum": [
+                      "google_analytics",
+                      "plausible",
+                      "fathom",
+                      "umami",
+                      "simple_analytics",
+                      "meta_pixel"
+                    ]
+                  },
+                  "id": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "maxLength": 253
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  }
+                },
+                "required": ["provider"],
+                "additionalProperties": false
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "pinned_newsletter_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 80
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "design": {
+            "type": "object",
+            "properties": {
+              "accent": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "const": "ink"
+                  },
+                  {
+                    "type": "string",
+                    "pattern": "^#[0-9a-f]{6}$"
+                  }
+                ],
+                "description": "'ink' follows the text colour, or a #rrggbb colour."
+              },
+              "background": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "enum": ["paper", "white", "cream", "gray"]
+                  },
+                  {
+                    "type": "string",
+                    "pattern": "^#[0-9a-f]{6}$"
+                  }
+                ]
+              },
+              "heading_font": {
+                "type": "string",
+                "enum": [
+                  "system",
+                  "host-grotesk",
+                  "inter",
+                  "geist",
+                  "instrument-sans",
+                  "source-serif",
+                  "newsreader",
+                  "lora",
+                  "fraunces",
+                  "jetbrains-mono"
+                ]
+              },
+              "body_font": {
+                "type": "string",
+                "enum": [
+                  "system",
+                  "host-grotesk",
+                  "inter",
+                  "geist",
+                  "instrument-sans",
+                  "source-serif",
+                  "newsreader",
+                  "lora",
+                  "fraunces",
+                  "jetbrains-mono"
+                ]
+              },
+              "heading_size": {
+                "type": "string",
+                "enum": ["large", "medium", "small"]
+              },
+              "heading_weight": {
+                "type": "string",
+                "enum": ["regular", "semibold", "bold"]
+              },
+              "heading_color": {
+                "type": "string",
+                "enum": ["text", "muted", "accent"]
+              },
+              "corners": {
+                "type": "string",
+                "enum": ["round", "soft", "square"]
+              },
+              "width": {
+                "type": "string",
+                "enum": ["narrow", "wide"]
+              },
+              "layout": {
+                "type": "string",
+                "enum": ["cards", "list", "posts"],
+                "description": "Home page: cover cards, a plain list, or whole issues one after another."
+              },
+              "color_mode": {
+                "type": "string",
+                "enum": ["auto", "light", "dark"]
+              },
+              "dark_background": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "pattern": "^#[0-9a-f]{6}$"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "dark_accent": {
+                "anyOf": [
+                  {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "const": "ink"
+                      },
+                      {
+                        "type": "string",
+                        "pattern": "^#[0-9a-f]{6}$"
+                      }
+                    ]
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "reader_mode_switch": {
+                "type": "boolean"
+              },
+              "header_style": {
+                "type": "string",
+                "enum": ["logo-and-title", "logo-only"]
+              },
+              "nav_archive": {
+                "type": "boolean"
+              },
+              "nav_about": {
+                "type": "boolean"
+              },
+              "nav_rss": {
+                "type": "boolean"
+              },
+              "logo_url": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "maxLength": 2048
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "show_author_card": {
+                "type": "boolean",
+                "description": "Needs an author name, a bio and a photo."
+              },
+              "show_signup": {
+                "type": "boolean"
+              },
+              "signup_note": {
+                "type": "string",
+                "maxLength": 140,
+                "description": "Empty: the automatic line."
+              },
+              "show_signup_note": {
+                "type": "boolean"
+              },
+              "about_url": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "maxLength": 2048
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "footer_text": {
+                "type": "string",
+                "maxLength": 200,
+                "description": "Empty: the copyright line."
+              },
+              "footer_rss": {
+                "type": "boolean"
+              },
+              "show_shipmail_badge": {
+                "type": "boolean",
+                "description": "False hides the badge only while can_hide_shipmail_badge is true."
+              }
+            },
+            "additionalProperties": false
+          }
+        },
+        "additionalProperties": false
+      },
+      "NewsletterWebsite": {
+        "type": "object",
+        "properties": {
+          "object": {
+            "type": "string",
+            "const": "newsletter_website"
+          },
+          "audience_id": {
+            "type": "string"
+          },
+          "saved": {
+            "type": "boolean",
+            "description": "False while nothing is saved. The values are then what a first save starts from."
+          },
+          "published": {
+            "type": "boolean",
+            "description": "Whether readers can open the website."
+          },
+          "url": {
+            "type": ["string", "null"],
+            "description": "The website's address, or null while it is not published."
+          },
+          "slug": {
+            "type": "string"
+          },
+          "title": {
+            "type": ["string", "null"]
+          },
+          "description": {
+            "type": ["string", "null"]
+          },
+          "author": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": ["string", "null"]
+              },
+              "photo_url": {
+                "type": ["string", "null"]
+              },
+              "bio": {
+                "type": ["string", "null"]
+              },
+              "links": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "platform": {
+                      "type": "string",
+                      "enum": [
+                        "website",
+                        "x",
+                        "linkedin",
+                        "instagram",
+                        "youtube",
+                        "bluesky",
+                        "threads",
+                        "tiktok",
+                        "github",
+                        "mastodon",
+                        "substack",
+                        "medium"
+                      ]
+                    },
+                    "url": {
+                      "type": "string"
+                    },
+                    "label": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["platform", "url", "label"]
+                }
+              }
+            },
+            "required": ["name", "photo_url", "bio", "links"]
+          },
+          "language": {
+            "type": ["string", "null"]
+          },
+          "analytics": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "provider": {
+                    "type": "string"
+                  },
+                  "id": {
+                    "type": ["string", "null"]
+                  }
+                },
+                "required": ["provider", "id"]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "pinned_newsletter_id": {
+            "type": ["string", "null"]
+          },
+          "design": {
+            "$ref": "#/components/schemas/NewsletterWebsiteDesign"
+          },
+          "design_locked_fields": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Design fields that the published newsletter design sets. Change them with the audience's design endpoints."
+          },
+          "domain": {
+            "type": "object",
+            "properties": {
+              "hostname": {
+                "type": ["string", "null"]
+              },
+              "status": {
+                "type": ["string", "null"]
+              },
+              "error": {
+                "type": ["string", "null"]
+              },
+              "cname_target": {
+                "type": ["string", "null"]
+              },
+              "pending": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "hostname": {
+                        "type": "string"
+                      },
+                      "txt_name": {
+                        "type": "string"
+                      },
+                      "txt_value": {
+                        "type": "string"
+                      }
+                    },
+                    "required": ["hostname", "txt_name", "txt_value"]
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "required": ["hostname", "status", "error", "cname_target", "pending"],
+            "description": "The website's own domain. Add a CNAME record to cname_target. While pending is set, also add its TXT record, then call the check endpoint."
+          },
+          "public_issue_count": {
+            "type": "integer",
+            "description": "Issues the website shows."
+          },
+          "can_hide_shipmail_badge": {
+            "type": "boolean",
+            "description": "Whether the plan can hide the Shipmail badge."
+          }
+        },
+        "required": [
+          "object",
+          "audience_id",
+          "saved",
+          "published",
+          "url",
+          "slug",
+          "title",
+          "description",
+          "author",
+          "language",
+          "analytics",
+          "pinned_newsletter_id",
+          "design",
+          "design_locked_fields",
+          "domain",
+          "public_issue_count",
+          "can_hide_shipmail_badge"
+        ]
+      },
+      "NewsletterWebsitePreviewRequest": {
+        "type": "object",
+        "properties": {
+          "changes": {
+            "default": {},
+            "type": "object",
+            "properties": {
+              "slug": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 40
+              },
+              "title": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "maxLength": 120
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "description": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "maxLength": 500
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "author": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "maxLength": 120
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "photo_url": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "maxLength": 2048
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "bio": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "maxLength": 1000
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "links": {
+                    "description": "Replaces every link. One per platform, except website.",
+                    "maxItems": 12,
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "platform": {
+                          "type": "string",
+                          "enum": [
+                            "website",
+                            "x",
+                            "linkedin",
+                            "instagram",
+                            "youtube",
+                            "bluesky",
+                            "threads",
+                            "tiktok",
+                            "github",
+                            "mastodon",
+                            "substack",
+                            "medium"
+                          ]
+                        },
+                        "url": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 2048,
+                          "description": "A profile URL, or the handle on the platform."
+                        },
+                        "label": {
+                          "description": "For platform website only.",
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 60
+                        }
+                      },
+                      "required": ["platform", "url"]
+                    }
+                  }
+                },
+                "additionalProperties": false
+              },
+              "language": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "enum": [
+                      "en",
+                      "fr",
+                      "es",
+                      "de",
+                      "it",
+                      "pt",
+                      "nl",
+                      "sv",
+                      "da",
+                      "nb",
+                      "fi",
+                      "pl",
+                      "cs",
+                      "ro",
+                      "hu",
+                      "tr",
+                      "el",
+                      "ru",
+                      "uk",
+                      "ar",
+                      "he",
+                      "hi",
+                      "ja",
+                      "ko",
+                      "zh"
+                    ]
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "analytics": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "provider": {
+                        "type": "string",
+                        "enum": [
+                          "google_analytics",
+                          "plausible",
+                          "fathom",
+                          "umami",
+                          "simple_analytics",
+                          "meta_pixel"
+                        ]
+                      },
+                      "id": {
+                        "anyOf": [
+                          {
+                            "type": "string",
+                            "maxLength": 253
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      }
+                    },
+                    "required": ["provider"],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "pinned_newsletter_id": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 80
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "design": {
+                "type": "object",
+                "properties": {
+                  "accent": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "const": "ink"
+                      },
+                      {
+                        "type": "string",
+                        "pattern": "^#[0-9a-f]{6}$"
+                      }
+                    ],
+                    "description": "'ink' follows the text colour, or a #rrggbb colour."
+                  },
+                  "background": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "enum": ["paper", "white", "cream", "gray"]
+                      },
+                      {
+                        "type": "string",
+                        "pattern": "^#[0-9a-f]{6}$"
+                      }
+                    ]
+                  },
+                  "heading_font": {
+                    "type": "string",
+                    "enum": [
+                      "system",
+                      "host-grotesk",
+                      "inter",
+                      "geist",
+                      "instrument-sans",
+                      "source-serif",
+                      "newsreader",
+                      "lora",
+                      "fraunces",
+                      "jetbrains-mono"
+                    ]
+                  },
+                  "body_font": {
+                    "type": "string",
+                    "enum": [
+                      "system",
+                      "host-grotesk",
+                      "inter",
+                      "geist",
+                      "instrument-sans",
+                      "source-serif",
+                      "newsreader",
+                      "lora",
+                      "fraunces",
+                      "jetbrains-mono"
+                    ]
+                  },
+                  "heading_size": {
+                    "type": "string",
+                    "enum": ["large", "medium", "small"]
+                  },
+                  "heading_weight": {
+                    "type": "string",
+                    "enum": ["regular", "semibold", "bold"]
+                  },
+                  "heading_color": {
+                    "type": "string",
+                    "enum": ["text", "muted", "accent"]
+                  },
+                  "corners": {
+                    "type": "string",
+                    "enum": ["round", "soft", "square"]
+                  },
+                  "width": {
+                    "type": "string",
+                    "enum": ["narrow", "wide"]
+                  },
+                  "layout": {
+                    "type": "string",
+                    "enum": ["cards", "list", "posts"],
+                    "description": "Home page: cover cards, a plain list, or whole issues one after another."
+                  },
+                  "color_mode": {
+                    "type": "string",
+                    "enum": ["auto", "light", "dark"]
+                  },
+                  "dark_background": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "pattern": "^#[0-9a-f]{6}$"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "dark_accent": {
+                    "anyOf": [
+                      {
+                        "anyOf": [
+                          {
+                            "type": "string",
+                            "const": "ink"
+                          },
+                          {
+                            "type": "string",
+                            "pattern": "^#[0-9a-f]{6}$"
+                          }
+                        ]
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "reader_mode_switch": {
+                    "type": "boolean"
+                  },
+                  "header_style": {
+                    "type": "string",
+                    "enum": ["logo-and-title", "logo-only"]
+                  },
+                  "nav_archive": {
+                    "type": "boolean"
+                  },
+                  "nav_about": {
+                    "type": "boolean"
+                  },
+                  "nav_rss": {
+                    "type": "boolean"
+                  },
+                  "logo_url": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "maxLength": 2048
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "show_author_card": {
+                    "type": "boolean",
+                    "description": "Needs an author name, a bio and a photo."
+                  },
+                  "show_signup": {
+                    "type": "boolean"
+                  },
+                  "signup_note": {
+                    "type": "string",
+                    "maxLength": 140,
+                    "description": "Empty: the automatic line."
+                  },
+                  "show_signup_note": {
+                    "type": "boolean"
+                  },
+                  "about_url": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "maxLength": 2048
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "footer_text": {
+                    "type": "string",
+                    "maxLength": 200,
+                    "description": "Empty: the copyright line."
+                  },
+                  "footer_rss": {
+                    "type": "boolean"
+                  },
+                  "show_shipmail_badge": {
+                    "type": "boolean",
+                    "description": "False hides the badge only while can_hide_shipmail_badge is true."
+                  }
+                },
+                "additionalProperties": false
+              }
+            },
+            "additionalProperties": false
+          },
+          "views": {
+            "description": "Also return the home page as pictures.",
+            "minItems": 1,
+            "maxItems": 3,
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": ["desktop", "phone", "dark"]
+            }
+          }
+        },
+        "additionalProperties": false
+      },
+      "NewsletterWebsitePreview": {
+        "type": "object",
+        "properties": {
+          "object": {
+            "type": "string",
+            "const": "newsletter_website_preview"
+          },
+          "audience_id": {
+            "type": "string"
+          },
+          "preview_url": {
+            "type": "string",
+            "description": "A page that shows the website with the change for 1 hour. Nobody needs to sign in to open it, and it is not indexed."
+          },
+          "expires_at": {
+            "type": "string"
+          },
+          "images": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/NewsletterPreviewImage"
+            }
+          },
+          "truncated": {
+            "type": "boolean",
+            "description": "True when the page is taller than the pictures show, about 6,000 pixels per view."
+          }
+        },
+        "required": ["object", "audience_id", "preview_url", "expires_at", "images", "truncated"]
+      },
+      "SetNewsletterWebsiteDomainRequest": {
+        "type": "object",
+        "properties": {
+          "hostname": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 253
+          }
+        },
+        "required": ["hostname"],
+        "additionalProperties": false
+      },
+      "NewsletterDesignPreviewRequest": {
+        "type": "object",
+        "properties": {
+          "design": {
+            "$ref": "#/components/schemas/NewsletterDesign",
+            "description": "Missing: the saved draft design."
+          },
+          "layout": {
+            "default": "modern",
+            "description": "Which sample content to show. It does not change the design.",
+            "type": "string",
+            "enum": ["classic", "modern", "editorial", "brutalist", "minimal", "bold"]
+          },
+          "views": {
+            "description": "Also return the sample email as pictures.",
+            "minItems": 1,
+            "maxItems": 3,
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": ["desktop", "phone", "dark"]
+            }
+          }
+        },
+        "additionalProperties": false
+      },
+      "NewsletterDesignPreview": {
+        "type": "object",
+        "properties": {
+          "object": {
+            "type": "string",
+            "const": "newsletter_design_preview"
+          },
+          "audience_id": {
+            "type": "string"
+          },
+          "html": {
+            "type": "string"
+          },
+          "images": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/NewsletterPreviewImage"
+            }
+          },
+          "truncated": {
+            "type": "boolean",
+            "description": "True when the page is taller than the pictures show, about 6,000 pixels per view."
+          }
+        },
+        "required": ["object", "audience_id", "html", "images", "truncated"]
+      },
+      "NewsletterPreviewImagesRequest": {
+        "type": "object",
+        "properties": {
+          "views": {
+            "default": ["desktop"],
+            "minItems": 1,
+            "maxItems": 3,
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": ["desktop", "phone", "dark"]
+            }
+          },
+          "design": {
+            "$ref": "#/components/schemas/NewsletterDesign"
+          }
+        },
+        "additionalProperties": false
+      },
+      "NewsletterPreviewImages": {
+        "type": "object",
+        "properties": {
+          "object": {
+            "type": "string",
+            "const": "newsletter_preview_images"
+          },
+          "images": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/NewsletterPreviewImage"
+            }
+          },
+          "truncated": {
+            "type": "boolean",
+            "description": "True when the page is taller than the pictures show, about 6,000 pixels per view."
+          }
+        },
+        "required": ["object", "images", "truncated"]
+      },
+      "NewsletterStartingPoint": {
+        "type": "object",
+        "properties": {
+          "object": {
+            "type": "string",
+            "const": "newsletter_starting_point"
+          },
+          "kind": {
+            "type": "string",
+            "enum": ["designs", "layouts", "templates", "sections"]
+          },
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "description": {
+            "type": ["string", "null"]
+          },
+          "block_types": {
+            "anyOf": [
+              {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The type of each block, in order. Null for a design."
+          },
+          "blocks": {
+            "type": ["array", "null"],
+            "items": {
+              "$ref": "#/components/schemas/NewsletterBlock"
+            },
+            "description": "Filled only when one starting point is asked for by id. Send it as the blocks of a newsletter."
+          },
+          "design": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/NewsletterDesign"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Filled only for a design asked for by id. Send it as the audience's design draft."
+          }
+        },
+        "required": [
+          "object",
+          "kind",
+          "id",
+          "name",
+          "description",
+          "block_types",
+          "blocks",
+          "design"
+        ]
+      },
+      "NewsletterAuthor": {
+        "type": "object",
+        "properties": {
+          "object": {
+            "type": "string",
+            "const": "newsletter_author"
+          },
+          "id": {
+            "type": "string"
+          },
+          "audience_id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "photo_url": {
+            "type": ["string", "null"]
+          },
+          "show_in_email": {
+            "type": "boolean"
+          },
+          "show_on_web": {
+            "type": "boolean"
+          },
+          "reply_to_mailbox_id": {
+            "type": ["string", "null"]
+          }
+        },
+        "required": [
+          "object",
+          "id",
+          "audience_id",
+          "name",
+          "photo_url",
+          "show_in_email",
+          "show_on_web",
+          "reply_to_mailbox_id"
+        ]
+      },
+      "CreateNewsletterAuthorRequest": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 120
+          },
+          "photo_url": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 2048
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "show_in_email": {
+            "type": "boolean"
+          },
+          "show_on_web": {
+            "type": "boolean"
+          },
+          "reply_to_mailbox_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 80
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": ["name"],
+        "additionalProperties": false
+      },
+      "UpdateNewsletterAuthorRequest": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 120
+          },
+          "photo_url": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 2048
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "show_in_email": {
+            "type": "boolean"
+          },
+          "show_on_web": {
+            "type": "boolean"
+          },
+          "reply_to_mailbox_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 80
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "NewsletterBlockBackground": {
+        "type": "string",
+        "enum": ["surface", "accent", "highlight", "contrast"],
+        "description": "Colours the block's section across the email. Consecutive blocks with the same background share one section. surface, accent and highlight use the design's colours. contrast swaps the text and background colours. Ignored in plain styling."
       }
     },
     "responses": {

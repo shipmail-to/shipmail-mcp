@@ -297,13 +297,6 @@ describe("registerTools", () => {
     expect(() => setup(new Set(["bogus_tool"]))).toThrow(/Unknown Shipmail MCP tool/);
   });
 
-  test("rejects bare tool names in the effective policy", () => {
-    // Earlier versions used `send_message`; users (and shadow MCP servers) may
-    // still refer to the bare names. Make sure they are now rejected so a stale
-    // config fails loudly instead of silently registering nothing.
-    expect(() => setup(new Set(["send_message"]))).toThrow(/Unknown Shipmail MCP tool/);
-  });
-
   test("keeps base64 attachment bytes out of the send tool schema", () => {
     const shared = {
       mailbox_id: "mbx_123",

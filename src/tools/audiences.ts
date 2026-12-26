@@ -1,6 +1,7 @@
 import {
   acknowledgmentOutputSchema,
   audienceDesignOutputSchema,
+  audienceDesignPreviewOutputSchema,
   audienceFeedInputSchema,
   audienceFeedMutationInputSchema,
   audienceFeedOutputSchema,
@@ -14,6 +15,7 @@ import {
   idempotentByIdInputSchema,
   listAudiencesInputSchema,
   listSegmentsInputSchema,
+  previewAudienceDesignInputSchema,
   publishAudienceDesignInputSchema,
   segmentOutputSchema,
   segmentsOutputSchema,
@@ -24,6 +26,7 @@ import {
 } from "../schemas.js";
 import { type ToolContext } from "./define-tool.js";
 import { mutationOptions, stripIdempotencyKey } from "./idempotency.js";
+import { withPictures } from "./preview-pictures.js";
 
 export function registerAudienceTools({ defineTool, client }: ToolContext): void {
   defineTool({
@@ -80,6 +83,18 @@ export function registerAudienceTools({ defineTool, client }: ToolContext): void
     run: async ({ id, expected_draft }) => ({
       design: await client.audiences.publishDesign(id, expected_draft),
     }),
+  });
+
+  defineTool({
+    name: "shipmail_preview_audience_design",
+    title: "Preview Audience Design",
+    description: "Pictures of a sample email in a design, or in the saved draft. Saves nothing.",
+    inputSchema: previewAudienceDesignInputSchema,
+    outputSchema: audienceDesignPreviewOutputSchema,
+    run: async ({ id, views, ...params }) =>
+      withPictures(
+        await client.audiences.previewDesign(id, { ...params, views: views ?? ["desktop"] }),
+      ),
   });
 
   defineTool({

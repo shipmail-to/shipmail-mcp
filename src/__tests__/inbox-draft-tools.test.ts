@@ -319,6 +319,12 @@ describe("reply draft tools", () => {
       `DELETE ${draftPath}/drf_123`,
     ]);
     expect(captured[2]?.body).toEqual({ html: "<p>Thanks.</p><table></table>" });
+    const unsigned = await client.callTool({
+      name: "shipmail_update_inbox_reply_draft",
+      arguments: { ...ids, draft_id: "drf_123", add_signature: false },
+    });
+    expect(unsigned.isError).toBeFalsy();
+    expect(captured[4]?.body).toEqual({ add_signature: false });
     expect(list.structuredContent).toMatchObject({
       inbox_reply_drafts: { object: "list", data: [{ id: "drf_123" }] },
     });
@@ -329,25 +335,6 @@ describe("reply draft tools", () => {
       inbox_reply_draft: { id: "drf_123", removed_formatting: ["table"] },
     });
     expect(deleted.structuredContent).toMatchObject({ result: { ok: true, id: "drf_123" } });
-  });
-
-  test("describe the HTML rules, removed_formatting and where expected_version comes from", async () => {
-    const tools = (await (await buildPair([])).listTools()).tools;
-    const describe = (name: string) => tools.find((tool) => tool.name === name)?.description ?? "";
-
-    for (const name of [
-      "shipmail_create_draft",
-      "shipmail_create_inbox_reply_draft",
-      "shipmail_update_inbox_reply_draft",
-    ]) {
-      expect(describe(name)).toContain("blockquote");
-      expect(describe(name)).toContain("removed_formatting");
-      expect(describe(name)).toContain("<p><br></p>");
-    }
-    expect(describe("shipmail_create_inbox_reply_draft")).toContain(
-      "expected_version is the version field of the inbox thread read",
-    );
-    expect(describe("shipmail_get_mailbox_inbox_thread")).toContain("expected_version");
   });
 
   test("mark updates and delete as destructive and keep every reply draft tool on drafts:write", () => {

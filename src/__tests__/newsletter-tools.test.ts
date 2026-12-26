@@ -184,6 +184,54 @@ const PREVIEW = {
   },
 } as const;
 
+const WEBSITE = {
+  object: "newsletter_website",
+  audience_id: "aud_123",
+  saved: true,
+  published: false,
+  url: null,
+  slug: "acme",
+  title: "Acme News",
+  description: null,
+  author: { name: null, photo_url: null, bio: null, links: [] },
+  language: null,
+  analytics: null,
+  pinned_newsletter_id: null,
+  design: {
+    accent: "ink",
+    background: "paper",
+    heading_font: "lora",
+    body_font: "system",
+    heading_size: "medium",
+    heading_weight: "semibold",
+    heading_color: "text",
+    corners: "soft",
+    width: "narrow",
+    layout: "list",
+    color_mode: "auto",
+    dark_background: null,
+    dark_accent: null,
+    reader_mode_switch: true,
+    header_style: "logo-and-title",
+    nav_archive: true,
+    nav_about: false,
+    nav_rss: true,
+    logo_url: null,
+    show_author_card: false,
+    show_signup: true,
+    signup_note: "",
+    show_signup_note: true,
+    about_url: null,
+    footer_text: "",
+    footer_rss: true,
+    show_shipmail_badge: true,
+  },
+  design_locked_fields: [],
+  domain: { hostname: null, status: null, error: null, cname_target: null, pending: null },
+  public_issue_count: 0,
+  can_hide_shipmail_badge: false,
+} as const;
+
 async function buildPair(captured: CapturedRequest[]): Promise<Client> {
   const fetcher: typeof fetch = Object.assign(
     async (input: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1]) => {
@@ -215,9 +263,27 @@ async function buildPair(captured: CapturedRequest[]): Promise<Client> {
           published: null,
         });
       }
+      if (url.pathname.endsWith("/website")) return Response.json(WEBSITE);
+      if (url.pathname.endsWith("/website/preview") || url.pathname.endsWith("/preview/images")) {
+        const data = "A".repeat(url.pathname.includes("nws_tall") ? 3_000_000 : 8);
+        const picture = { view: "phone", parts: 2, width: 390, height: 1_500, data };
+        return Response.json({
+          object: url.pathname.endsWith("/images")
+            ? "newsletter_preview_images"
+            : "newsletter_website_preview",
+          audience_id: "aud_123",
+          preview_url: "https://acme.shipmail.news/_shipmail/preview/token",
+          expires_at: "2026-12-26T11:00:00.000Z",
+          images: [1, 2].map((part) => ({ ...picture, part, mime_type: "image/jpeg" })),
+          truncated: false,
+        });
+      }
       if (url.pathname.endsWith("/preview")) return Response.json(PREVIEW);
       if (url.pathname === "/api/v1/newsletter-domains/nwsdom_1") {
         return Response.json(NEWSLETTER_DOMAIN);
+      }
+      if (url.pathname === "/api/v1/newsletter-domains" && init?.method === "POST") {
+        return Response.json({ ...NEWSLETTER_DOMAIN, mail_from_domain: null }, { status: 201 });
       }
       if (url.pathname === "/api/v1/newsletter-sender-identities/nwsid_1") {
         return Response.json(SENDER_IDENTITY);
@@ -692,6 +758,30 @@ describe("newsletter consent and results tools", () => {
     ]);
   });
 
+  test("creates a newsletter domain on the hosted main domain", async () => {
+    const captured: CapturedRequest[] = [];
+    const client = await buildPair(captured);
+
+    const result = await client.callTool({
+      name: "shipmail_create_newsletter_domain",
+      arguments: {
+        root_domain: "example.com",
+        subdomain: null,
+        reply_to_address: "hello@example.com",
+      },
+    });
+
+    expect(result.isError).toBeFalsy();
+    expect(result.structuredContent).toMatchObject({
+      newsletter_domain: { mail_from_domain: null },
+    });
+    expect(JSON.parse(captured[0]?.body ?? "null")).toMatchObject({
+      root_domain: "example.com",
+      subdomain: null,
+      reply_to_address: "hello@example.com",
+    });
+  });
+
   test("lists recipients with filters and gets one by email", async () => {
     const captured: CapturedRequest[] = [];
     const client = await buildPair(captured);
@@ -763,6 +853,50 @@ test("audience design MCP tools use the design routes and require approval to pu
       ],
       ["/api/v1/newsletters/nws_123/preview", "POST", JSON.stringify({ design: designFixture })],
     ]);
+  } finally {
+    await client.close();
+  }
+});
+
+test("website and picture tools send only the change and return pictures a model can see", async () => {
+  const captured: CapturedRequest[] = [];
+  const client = await buildPair(captured);
+  const call = (name: string, args: Record<string, unknown>) =>
+    client.callTool({ name, arguments: args });
+  try {
+    const changes = { title: null, design: { layout: "list" } };
+    const updated = await call("shipmail_update_audience_website", {
+      audience_id: "aud_123",
+      ...changes,
+    });
+    expect(updated.isError).toBeFalsy();
+    const misspelled = await call("shipmail_update_audience_website", {
+      audience_id: "aud_123",
+      design: { layouts: "list" },
+    });
+    expect(misspelled.isError).toBe(true);
+    const preview = await call("shipmail_preview_audience_website", {
+      audience_id: "aud_123",
+      changes,
+      views: ["phone"],
+    });
+    expect(captured.map(({ url, method, body }) => [url.pathname, method, body])).toEqual([
+      ["/api/v1/audiences/aud_123/website", "PATCH", JSON.stringify(changes)],
+      [
+        "/api/v1/audiences/aud_123/website/preview",
+        "POST",
+        JSON.stringify({ changes, views: ["phone"] }),
+      ],
+    ]);
+    expect(preview.content.slice(1)).toEqual([
+      { type: "image", data: "AAAAAAAA", mimeType: "image/jpeg" },
+      { type: "image", data: "AAAAAAAA", mimeType: "image/jpeg" },
+    ]);
+    expect(JSON.stringify(preview.structuredContent)).not.toContain("AAAAAAAA");
+
+    const tall = await call("shipmail_preview_newsletter_images", { id: "nws_tall" });
+    expect(tall.content).toHaveLength(2);
+    expect(tall.structuredContent).toMatchObject({ preview: { truncated: true } });
   } finally {
     await client.close();
   }

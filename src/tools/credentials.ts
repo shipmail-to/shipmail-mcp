@@ -33,7 +33,7 @@ export function registerCredentialTools({ defineTool, client }: ToolContext): vo
     run: async (args) => ({
       app_password: await client.mailboxes.createAppPassword(args.id, {
         name: args.name,
-        ...(args.expires_at ? { expires_at: args.expires_at } : {}),
+        ...(args.expires_at !== undefined ? { expires_at: args.expires_at } : {}),
         ...(args.allowed_cidrs ? { allowed_cidrs: args.allowed_cidrs } : {}),
       }),
     }),

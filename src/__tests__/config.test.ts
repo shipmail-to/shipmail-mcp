@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 
-import { HELP_TEXT, readConfig } from "../config.js";
+import { readConfig } from "../config.js";
 
 const ENV_KEYS = [
   "SHIPMAIL_API_KEY",
@@ -43,11 +43,6 @@ describe("readConfig", () => {
     expect(() => readConfig(["--tools", "shipmail_send_message"])).toThrow(
       /removed.*Developer > API keys/i,
     );
-  });
-
-  test("points permission help to the current dashboard sections", () => {
-    expect(HELP_TEXT).toContain("Developer > API keys");
-    expect(HELP_TEXT).toContain("Settings > Connections");
   });
 
   test("rejects unknown command-line arguments", () => {

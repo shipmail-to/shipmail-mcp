@@ -20,7 +20,7 @@ import { type ToolContext } from "./define-tool.js";
 import { mutationOptions, stripIdempotencyKey } from "./idempotency.js";
 
 const REPLY_DRAFT_HTML_RULES =
-  "HTML: p, br, strong, b, em, i, u, s, a, ul, ol, li, blockquote, code, pre, h2, h3, mark, styled span, cid: images. h1 becomes h2. script, style, textarea, option, noscript, title and head are dropped with their text. Other tags, such as tables, become paragraphs, listed in removed_formatting. No <p><br></p> spacers. html alone derives text.";
+  "HTML p br strong b em i u s a ul ol li blockquote code pre h2 h3 mark styled span cid: images. h1 becomes h2. Drops script style textarea option noscript title head with text. Other tags (tables) become paragraphs. See removed_formatting. No <p><br></p> spacers. HTML implies text.";
 
 export function registerInboxDraftTools({ defineTool, client }: ToolContext): void {
   defineTool({
@@ -85,7 +85,7 @@ export function registerInboxDraftTools({ defineTool, client }: ToolContext): vo
   defineTool({
     name: "shipmail_create_inbox_reply_draft",
     title: "Create Safe Inbox Reply Draft",
-    description: `expected_version is the version field of the inbox thread read. Recipients are derived. Sends nothing. Without replies, follows up the last sent message; refused if it bounced. ${REPLY_DRAFT_HTML_RULES}`,
+    description: `expected_version is the version field of the inbox thread read. Recipients inferred. Saves only. Follows up outbound threads unless bounced. ${REPLY_DRAFT_HTML_RULES}`,
     inputSchema: createInboxReplyDraftInputSchema,
     outputSchema: inboxReplyDraftWriteOutputSchema,
     idempotentHint: true,
@@ -127,7 +127,7 @@ export function registerInboxDraftTools({ defineTool, client }: ToolContext): vo
   defineTool({
     name: "shipmail_update_inbox_reply_draft",
     title: "Update Inbox Reply Draft",
-    description: `Edit a reply draft in status draft. Body stays without html and text. Conflict if not draft, Assistant-owned, or the thread moved: then read it and create a new draft. ${REPLY_DRAFT_HTML_RULES}`,
+    description: `Revise in place. Omit html and text to keep body. Requires draft status. Excludes Assistant drafts. If thread changed, reread and recreate. ${REPLY_DRAFT_HTML_RULES}`,
     inputSchema: updateInboxReplyDraftInputSchema,
     outputSchema: inboxReplyDraftWriteOutputSchema,
     idempotentHint: true,

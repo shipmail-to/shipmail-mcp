@@ -75,6 +75,8 @@ function bookingPayload() {
     buffer_minutes: 0,
     minimum_notice_minutes: 0,
     max_advance_days: 30,
+    zoom_cloud_recording: false,
+    zoom_meeting_summary: false,
     last_bookable_date: "2027-01-05",
     redirect_url: "https://example.com/thanks",
     conferencing_provider: "google_meet",
@@ -485,10 +487,18 @@ describe("calendar + booking MCP tools", () => {
   test("duplicate_booking_page sends overrides and returns both saved settings", async () => {
     const client = await buildPair(() => ({
       ...bookingPayload(),
+      conferencing_provider: "zoom",
+      zoom_meeting_summary: true,
       active: false,
       redirect_url: null,
     }));
-    const overrides = { slug: "new-offer", redirect_url: null, last_bookable_date: "2027-01-05" };
+    const overrides = {
+      zoom_cloud_recording: false,
+      zoom_meeting_summary: true,
+      slug: "new-offer",
+      redirect_url: null,
+      last_bookable_date: "2027-01-05",
+    };
     const result = await client.callTool({
       name: "shipmail_duplicate_booking_page",
       arguments: { id: "bkp_1", ...overrides },
@@ -500,7 +510,13 @@ describe("calendar + booking MCP tools", () => {
       body: overrides,
     });
     expect(result.structuredContent).toMatchObject({
-      booking_page: { active: false, redirect_url: null, last_bookable_date: "2027-01-05" },
+      booking_page: {
+        zoom_cloud_recording: false,
+        zoom_meeting_summary: true,
+        active: false,
+        redirect_url: null,
+        last_bookable_date: "2027-01-05",
+      },
     });
   });
 

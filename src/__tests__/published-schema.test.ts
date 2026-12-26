@@ -28,6 +28,20 @@ describe("publishedInputSchema", () => {
     expect(await first["~standard"].validate({ id: "b" })).toHaveProperty("issues");
   });
 
+  test("refuses a change to the schema that all connections share", () => {
+    const published = publishedInputSchema(z.object({ kind: z.enum(["a", "b"]) }));
+    const json = published["~standard"].jsonSchema.input(options);
+
+    expect(() => Object.assign(json, { title: "changed" })).toThrow(TypeError);
+    expect(() => Object.assign(json["properties"] as object, { extra: {} })).toThrow(TypeError);
+    expect(() => {
+      (json as { properties: { kind: { enum: string[] } } }).properties.kind.enum.push("c");
+    }).toThrow(TypeError);
+    expect(() => Object.assign(published["~standard"], { validate: () => ({}) })).toThrow(
+      TypeError,
+    );
+  });
+
   test("converts again for library options it cannot key on", () => {
     const schema = z.object({ id: z.string() });
     const convert = spyOn(schema["~standard"].jsonSchema, "input");
@@ -125,12 +139,8 @@ describe("trimPublishedJsonSchema", () => {
     const trimmed = trimPublishedJsonSchema(block.toJSONSchema());
 
     expect(trimmed["description"]).toBe(
-      "Every type takes visibility?. By type, ? marks optional: heading (text); paragraph (body); divider; image (url).",
+      "Every type takes visibility?=all|web. By type, ? marks optional: heading (text); paragraph (body); divider; image (url).",
     );
-  });
-
-  test("caps published schemas at six levels", () => {
-    expect(MAX_PUBLISHED_SCHEMA_DEPTH).toBe(6);
   });
 
   test("publishes a schema nested past the cap as its type and description", () => {

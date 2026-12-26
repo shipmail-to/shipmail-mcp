@@ -8,10 +8,9 @@ import type {
 import { type ShipmailClient, ShipmailError } from "shipmail";
 
 import { getMcpCapability } from "../capabilities.js";
-import { publishedInputSchema } from "../published-schema.js";
 import { errorResult, jsonResult, MCP_SCHEMA_VIOLATION_MARKER } from "../result.js";
 import type { LongStringField } from "../sanitize.js";
-import { type GrantedOrganization, withOrganizationParam } from "./organization-param.js";
+import { connectionInputSchema, type GrantedOrganization } from "./organization-param.js";
 import { createSessionLimiter } from "./session-limits.js";
 
 const DEBUG_ENABLED = process.env["SHIPMAIL_MCP_DEBUG"] === "1";
@@ -190,9 +189,7 @@ export function createToolRegistrar(
       server.registerTool(name, config, () => call(run));
     } else {
       const { run } = tool;
-      const inputSchema = publishedInputSchema(
-        withOrganizationParam(tool.inputSchema, organizationIds),
-      );
+      const inputSchema = connectionInputSchema(tool.inputSchema, organizationIds);
       server.registerTool(name, { ...config, inputSchema }, (input: Input) =>
         call(() => run(input)),
       );

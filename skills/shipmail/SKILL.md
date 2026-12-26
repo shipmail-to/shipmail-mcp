@@ -61,6 +61,19 @@ Use availability and event-listing tools for read-only questions. Before creatin
 
 Draft and preview before any publication or test send. Confirm the sender identity, audience, exclusions, subject, final content, and delivery timing. Treat webhook destinations and signing secrets as security-sensitive; verify the target URL and event set before creation or update.
 
+To design an issue:
+
+1. List the starting points with `shipmail_list_newsletter_starting_points`, and begin from a layout or a saved template. Replace every ⟦placeholder⟧.
+2. Open with one large element: a `hero` block, a heading with a cover, or an `xlarge` heading. Keep the headings below it smaller.
+3. Give each section one idea and one image. Use one filled button for the main action.
+4. Set a `background` on 2 or 3 sections, with plain sections between them. Use `stats` only for numbers with a source.
+5. Prefer blocks to `custom_html`, so a person can still edit the issue. After a write, read `removed_html` for what Shipmail took out.
+6. Look at the issue with `shipmail_preview_newsletter_images` on a desktop, on a phone and in dark mode. Fix what is wrong, then show the pictures to the user.
+
+Change the look of every issue with the audience design, not in each issue. Preview it with `shipmail_preview_audience_design`, and publish it only after approval.
+
+A change to a published newsletter website shows to readers at once. Call `shipmail_preview_audience_website` with the changes, show the result, and wait for approval before `shipmail_update_audience_website` or `shipmail_publish_audience_website`.
+
 For a hosted conversation or library image or video, use `shipmail_upload_newsletter_asset_with_file`. For a user-approved local media file, compute its exact byte size and SHA-256 digest, call `shipmail_prepare_newsletter_asset_upload`, PUT the unmodified bytes with the returned upload headers, upload a generated JPEG poster for video, and POST an empty body to the completion URL. Use the returned newsletter asset URL in the draft. Never put base64 media bytes in MCP arguments or print the prepared URLs.
 
 ## Connection guidance

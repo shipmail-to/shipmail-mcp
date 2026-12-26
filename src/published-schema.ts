@@ -43,9 +43,9 @@ const SCHEMA_RECORD_KEYWORDS = new Set<string>([
   "properties",
 ]);
 
-type SchemaNode = Record<string, unknown>;
+export type SchemaNode = Record<string, unknown>;
 
-function isSchemaNode(value: unknown): value is SchemaNode {
+export function isSchemaNode(value: unknown): value is SchemaNode {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
@@ -89,7 +89,12 @@ function variantFieldList(branch: SchemaNode, tag: string): string[] {
   const required = Array.isArray(branch["required"]) ? branch["required"] : [];
   return Object.keys(properties)
     .filter((name) => name !== tag)
-    .map((name) => (required.includes(name) ? name : `${name}?`));
+    .map((name) => {
+      const field = properties[name];
+      const values = isSchemaNode(field) && Array.isArray(field["enum"]) ? field["enum"] : [];
+      const choice = values.length > 1 ? `=${values.join("|")}` : "";
+      return `${name}${required.includes(name) ? "" : "?"}${choice}`;
+    });
 }
 
 // Returns the union as one object with its tag as an enum and each variant's fields in the
@@ -134,6 +139,12 @@ function summarizeTaggedUnion(node: SchemaNode): SchemaNode | undefined {
   };
 }
 
+/**
+ * Set through `.meta()` on an argument that repeats a large schema of another tool: only its type
+ * and description are published, and the description names that tool. Zod still checks the value.
+ */
+export const PUBLISH_SUMMARY = "x-publish-summary";
+
 const SUMMARY_KEYWORDS = ["type", "const", "enum", "description"];
 
 function summarize(node: SchemaNode): SchemaNode {
@@ -141,6 +152,8 @@ function summarize(node: SchemaNode): SchemaNode {
   for (const keyword of SUMMARY_KEYWORDS) {
     if (node[keyword] !== undefined) summary[keyword] = node[keyword];
   }
+  // Some clients refuse an array without items.
+  if (node["type"] === "array") summary["items"] = {};
   return summary;
 }
 
@@ -179,7 +192,7 @@ function appendAllOf(node: SchemaNode, entries: unknown[]): void {
 
 function trimNode(input: SchemaNode, depth: number): SchemaNode {
   const node = mergeNullable(input);
-  if (depth > MAX_PUBLISHED_SCHEMA_DEPTH) return summarize(node);
+  if (depth > MAX_PUBLISHED_SCHEMA_DEPTH || node[PUBLISH_SUMMARY]) return summarize(node);
   const union = summarizeTaggedUnion(node);
   if (union) return union;
   const trimmed: SchemaNode = {};
@@ -224,11 +237,19 @@ type JsonSchemaOptions = Parameters<StandardSchemaWithJSON["~standard"]["jsonSch
 
 const cachedSchemas = new WeakMap<StandardSchemaWithJSON, StandardSchemaWithJSON>();
 
+function deepFreeze<T>(value: T): T {
+  if (typeof value === "object" && value !== null && !Object.isFrozen(value)) {
+    Object.freeze(value);
+    for (const child of Object.values(value)) deepFreeze(child);
+  }
+  return value;
+}
+
 /**
  * Returns the schema with its published JSON Schema trimmed and computed once per process. The
  * hosted server is rebuilt for every request, and converting all tool schemas again each time
  * blocked the event loop for about 45 ms per `tools/list`. A schema's JSON Schema never changes, so
- * the result is shared; callers must not mutate it.
+ * the result is shared between all connections and frozen.
  *
  * The result keeps the type of its argument so a tool callback still infers its arguments, but it
  * is only a Standard Schema: pass it to the MCP SDK, which reads `~standard` alone. Validation
@@ -247,13 +268,13 @@ export function publishedInputSchema(schema: StandardSchemaWithJSON): StandardSc
       const key = `${io}:${options.target}`;
       const hit = results.get(key);
       if (hit) return hit;
-      const result = trimPublishedJsonSchema(standard.jsonSchema[io](options));
+      const result = deepFreeze(trimPublishedJsonSchema(standard.jsonSchema[io](options)));
       results.set(key, result);
       return result;
     };
-  const wrapped: StandardSchemaWithJSON = {
+  const wrapped: StandardSchemaWithJSON = deepFreeze({
     "~standard": { ...standard, jsonSchema: { input: cached("input"), output: cached("output") } },
-  };
+  });
   cachedSchemas.set(schema, wrapped);
   return wrapped;
 }

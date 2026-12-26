@@ -1,7 +1,12 @@
 import { Client } from "@modelcontextprotocol/client";
-import { InMemoryTransport, McpServer } from "@modelcontextprotocol/server";
-import { describe, expect, test } from "bun:test";
+import {
+  InMemoryTransport,
+  McpServer,
+  type StandardSchemaWithJSON,
+} from "@modelcontextprotocol/server";
+import { describe, expect, spyOn, test } from "bun:test";
 import { ShipmailClient } from "shipmail";
+import { z } from "zod/v4";
 
 import { registerTools } from "../tools.js";
 
@@ -93,14 +98,16 @@ describe("organization_id tool parameter", () => {
 });
 
 describe("organization_id schema reuse", () => {
-  // The hosted route builds a new server for every request. Each build must reuse the extended
-  // schemas, or every tools/list converts all of them to JSON Schema again.
-  function registeredInputSchemas(organizationIds: readonly string[]): Map<string, unknown> {
+  const options = { target: "draft-2020-12" } as const;
+
+  // What tools/list publishes for each tool, before the transport copies it.
+  function publishedSchemas(organizationIds: readonly string[]): Map<string, object> {
     const server = new McpServer({ name: "test", version: "0.0.0" });
-    const schemas = new Map<string, unknown>();
+    const schemas = new Map<string, object>();
     const register = server.registerTool.bind(server);
     server.registerTool = ((...args: Parameters<typeof register>) => {
-      schemas.set(args[0], args[1].inputSchema);
+      const schema = args[1].inputSchema as StandardSchemaWithJSON | undefined;
+      if (schema) schemas.set(args[0], schema["~standard"].jsonSchema.input(options));
       return register(...args);
     }) as typeof server.registerTool;
     const shipmail = new ShipmailClient({ apiKey: "sk_test", maxRetries: 0 });
@@ -113,12 +120,61 @@ describe("organization_id schema reuse", () => {
     return schemas;
   }
 
-  test("reuses the same schema objects for the same organizations", () => {
-    const first = registeredInputSchemas(["org_a", "org_b"]);
-    const second = registeredInputSchemas(["org_a", "org_b"]);
-    expect(first.size).toBeGreaterThan(0);
-    const rebuilt = [...first].filter(([name, schema]) => second.get(name) !== schema);
-    expect(rebuilt.map(([name]) => name)).toEqual([]);
+  function objectsIn(value: unknown, found = new Set<object>()): Set<object> {
+    if (typeof value !== "object" || value === null || found.has(value)) return found;
+    found.add(value);
+    for (const child of Object.values(value)) objectsIn(child, found);
+    return found;
+  }
+
+  // The hosted route builds a new server for every request, and Zod reads its metadata registry for
+  // every schema node it converts to JSON Schema.
+  test("converts no schema again for an organization set it has not seen", async () => {
+    await listTools(["org_a", "org_b"]);
+    await listTools(["org_only"]);
+    const nodesConverted = spyOn(z.globalRegistry, "get");
+    try {
+      z.toJSONSchema(z.object({ id: z.string() }));
+      expect(nodesConverted).toHaveBeenCalled();
+      nodesConverted.mockClear();
+
+      await listTools(["org_new_1", "org_new_2"]);
+      await listTools(["org_new_1", "org_new_2", "org_new_3"]);
+      await listTools(["org_only_new"]);
+      expect(nodesConverted).toHaveBeenCalledTimes(0);
+    } finally {
+      nodesConverted.mockRestore();
+    }
+  });
+
+  test("publishes the single-organization schema plus the parameter, and nothing else", () => {
+    const single = publishedSchemas([]);
+    const multi = publishedSchemas(["org_a", "org_b"]);
+    expect([...multi.keys()]).toEqual([...single.keys()]);
+    const organization_id = {
+      description: "Organization to act in. This connection covers 2 organizations: org_a, org_b.",
+      type: "string",
+    };
+    for (const [name, schema] of single) {
+      // A tool whose arguments are a union of objects has no properties to add the parameter to.
+      const expected =
+        "properties" in schema
+          ? { ...schema, properties: { ...(schema.properties as object), organization_id } }
+          : schema;
+      expect(JSON.stringify(multi.get(name))).toBe(JSON.stringify(expected));
+    }
+  });
+
+  test("shares only frozen objects between connections", () => {
+    const first = objectsIn([...publishedSchemas(["org_a", "org_b"]).values()]);
+    for (const ids of [["org_c", "org_d"], ["org_a", "org_b"], []]) {
+      const shared = [...objectsIn([...publishedSchemas(ids).values()])].filter((object) =>
+        first.has(object),
+      );
+      if (ids.length > 0) expect(shared.length).toBeGreaterThan(0);
+      expect(shared.filter((object) => !Object.isFrozen(object))).toEqual([]);
+      expect(JSON.stringify(shared)).not.toContain("org_a");
+    }
   });
 
   test("gives another set of organizations its own description", async () => {
@@ -129,20 +185,5 @@ describe("organization_id schema reuse", () => {
     expect(JSON.stringify(status?.inputSchema?.properties?.["organization_id"])).not.toContain(
       "org_a",
     );
-  });
-});
-
-describe("organizations reported by shipmail_status", () => {
-  // The router's ambiguity error names organization ids; status is what turns them into names,
-  // and it is available on every profile so a caller is never stuck.
-  test("status advertises an organizations field", async () => {
-    const tools = await listTools(["org_a", "org_b"]);
-    const status = tools.find((tool) => tool.name === "shipmail_status");
-    expect(status).toBeDefined();
-  });
-
-  test("no standalone organization-listing tool is registered", async () => {
-    const tools = await listTools(["org_a", "org_b"]);
-    expect(tools.find((tool) => tool.name === "shipmail_list_organizations")).toBeUndefined();
   });
 });

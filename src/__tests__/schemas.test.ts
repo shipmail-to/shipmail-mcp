@@ -14,6 +14,7 @@ import {
   createMailboxFolderInputSchema,
   createMailboxInputSchema,
   createMailboxRuleInputSchema,
+  createNewsletterDomainInputSchema,
   createNewsletterFromChangelogInputSchema,
   createNewsletterInputSchema,
   createWebhookInputSchema,
@@ -347,6 +348,8 @@ describe("booking page schemas", () => {
       last_bookable_date: "2027-01-05",
       redirect_url: "https://example.com/thanks",
       conferencing_provider: "zoom",
+      zoom_cloud_recording: true,
+      zoom_meeting_summary: false,
       active: true,
       additional_attendees: [],
       notify_host: true,
@@ -383,6 +386,8 @@ describe("booking page schemas", () => {
       }),
     ).toMatchObject({ reminder_minutes_before: null, reminders_minutes_before: [20] });
     expect(page.conferencing_provider).toBe("zoom");
+    expect(page.zoom_cloud_recording).toBe(true);
+    expect(page.zoom_meeting_summary).toBe(false);
     expect(page.questions[0]?.id).toBe("q_company");
     expect(
       createBookingPageInputSchema.parse({
@@ -2009,7 +2014,7 @@ describe("newsletter schemas", () => {
         domain_name: "updates.example.com",
         from_local_part: "updates",
         from_address: "updates@updates.example.com",
-        mail_from_domain: "mail.updates.example.com",
+        mail_from_domain: null,
         reply_to_address: "hello@example.com",
         status: "verified",
         dkim_status: "verified",
@@ -2032,6 +2037,16 @@ describe("newsletter schemas", () => {
         updated_at: "2026-07-03T00:00:00.000Z",
       }).id,
     ).toBe("nwsdom_123");
+  });
+
+  test("newsletter domain input accepts null for the hosted main domain", () => {
+    expect(
+      createNewsletterDomainInputSchema.parse({
+        root_domain: "example.com",
+        subdomain: null,
+        reply_to_address: "hello@example.com",
+      }),
+    ).toMatchObject({ subdomain: null });
   });
 });
 

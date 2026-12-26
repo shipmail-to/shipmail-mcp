@@ -19,10 +19,24 @@ import { z } from "zod/v4";
 
 import { bookingAnswerSchema, bookingReminderOffsetsSchema } from "./booking-contract.js";
 import {
+  NEWSLETTER_STARTING_POINT_KINDS,
+  newsletterAuthorCreateSchema,
+  newsletterAuthorSchema,
+  newsletterAuthorUpdateSchema,
+  newsletterDesignPreviewResultSchema,
+  newsletterDesignPreviewSchema,
   newsletterDesignPublishSchema,
   newsletterDesignSchema,
   newsletterDesignStateSchema,
+  newsletterPreviewImageSchema,
+  newsletterPreviewImagesSchema,
+  newsletterStartingPointSchema,
+  newsletterWebsiteDomainSchema,
+  newsletterWebsitePreviewResultSchema,
+  newsletterWebsiteSchema,
+  newsletterWebsiteUpdateSchema,
 } from "./newsletter-design-contract.js";
+import { PUBLISH_SUMMARY } from "./published-schema.js";
 import { isPublicHttpsUrl } from "./url-policy.js";
 
 // A value set the server owns and adds to: suppression reasons and sources, recipient statuses
@@ -121,10 +135,11 @@ const NEWSLETTER_ARCHIVE_VISIBILITIES = ["private", "public"] as const;
 const NEWSLETTER_PUBLISH_TARGETS = ["email_and_website", "email", "website"] as const;
 const NEWSLETTER_PUBLISH_TARGET_DESCRIPTION =
   "email_and_website (default): email, plus website and feed when archive_visibility is public. email: never listed. website: website and feed only; the audience needs its website or its feed on.";
+const NEWSLETTER_SEND_WINDOW_DESCRIPTION = "Hours to spread the send. 6 (default): 500+ an hour.";
 const NEWSLETTER_ARCHIVE_VISIBILITY_DESCRIPTION =
-  "public lists an email_and_website issue on the website and feed. Defaults to private. A website issue is always listed.";
+  "public lists an email_and_website issue on the website and feed. Default private. A website issue is always listed.";
 const NEWSLETTER_VIEW_IN_BROWSER_DESCRIPTION =
-  "A link to the issue's public page. Default: true only for a public email_and_website issue; on update, kept unless archive_visibility changes.";
+  "Link to the public page. Default: true only for a public email_and_website issue; on update, kept unless archive_visibility changes.";
 const NEWSLETTER_STYLING_MODES = ["styled", "plain"] as const;
 const NEWSLETTER_PREFLIGHT_STATUSES = ["not_run", "passed", "warning", "failed"] as const;
 const NEWSLETTER_PREFLIGHT_ITEM_STATUSES = ["pass", "warn", "fail"] as const;
@@ -2443,7 +2458,11 @@ const appPasswordCidrInputSchema = z.union([
 export const createMailboxAppPasswordInputSchema = z.object({
   id: idSchema.describe("Mailbox ID."),
   name: noControlString(100, "name").trim().min(1),
-  expires_at: z.iso.datetime({ offset: true }).optional(),
+  expires_at: z.iso
+    .datetime({ offset: true })
+    .nullable()
+    .optional()
+    .describe("Up to one year ahead. Null never expires. Default: 90 days."),
   allowed_cidrs: z.array(appPasswordCidrInputSchema).max(20).optional(),
 });
 export const revokeMailboxAppPasswordInputSchema = z.object({
@@ -2852,9 +2871,15 @@ export const updateInboxThreadAttentionInputSchema = z
     message: "Cannot set both done: true and track_reply: true.",
   });
 
+const draftSignatureSchema = z
+  .boolean()
+  .optional()
+  .describe("True adds the mailbox signature. False omits it.");
+
 export const createInboxDraftInputSchema = z
   .object({
-    id: idSchema.describe("Mailbox whose Drafts folder gets the draft."),
+    add_signature: draftSignatureSchema,
+    id: idSchema.describe("Mailbox ID for the draft."),
     to: z.array(recipientInputSchema).min(1).max(50),
     cc: z.array(recipientInputSchema).max(50).optional(),
     bcc: z.array(recipientInputSchema).max(50).optional(),
@@ -2891,7 +2916,7 @@ const draftAttachmentSelectionSchema = z
   )
   .max(20)
   .describe(
-    "Replaces the files: { id } keeps one (ids from the latest draft read), { staged_attachment_id } adds an upload. [] removes all; omit keeps them. Max 25 MB.",
+    "Replace files. {id} keeps a current file, {staged_attachment_id} adds one. [] clears all. Omit to keep. Max 25 MB.",
   );
 
 export const getInboxDraftInputSchema = z.object({
@@ -2907,6 +2932,7 @@ export const deleteInboxDraftInputSchema = z.object({
 
 export const updateInboxDraftInputSchema = z
   .object({
+    add_signature: draftSignatureSchema,
     id: idSchema.describe("Mailbox ID."),
     draft_id: noControlString(256, "draft_id").min(1),
     to: z.array(recipientInputSchema).min(1).max(50).optional(),
@@ -2923,12 +2949,14 @@ export const updateInboxDraftInputSchema = z
     (value) =>
       Boolean(value.to || value.cc || value.bcc || value.text || value.html) ||
       value.subject !== undefined ||
+      value.add_signature !== undefined ||
       value.attachments !== undefined,
     { message: "Provide at least one field to change." },
   );
 
 export const createInboxReplyDraftInputSchema = z
   .object({
+    add_signature: draftSignatureSchema,
     id: idSchema.describe("Mailbox ID."),
     thread_id: noControlString(256, "thread_id").min(1),
     text: z.string().max(256_000).optional(),
@@ -2963,6 +2991,7 @@ export const getInboxReplyDraftInputSchema = z.object({
 
 export const updateInboxReplyDraftInputSchema = z
   .object({
+    add_signature: draftSignatureSchema,
     id: idSchema.describe("Mailbox ID."),
     thread_id: noControlString(256, "thread_id").min(1),
     draft_id: idSchema,
@@ -2980,8 +3009,9 @@ export const updateInboxReplyDraftInputSchema = z
     (value) =>
       Boolean(value.text || value.html) ||
       value.attachments !== undefined ||
-      value.quote_history !== undefined,
-    { message: "Provide html, text, attachments or quote_history." },
+      value.quote_history !== undefined ||
+      value.add_signature !== undefined,
+    { message: "Provide html, text, attachments, quote_history or add_signature." },
   );
 
 export const deleteInboxReplyDraftInputSchema = z.object({
@@ -4403,7 +4433,10 @@ export const createSegmentInputSchema = listSegmentsInputSchema.extend({
 export const updateSegmentInputSchema = getSegmentInputSchema
   .extend({
     name: segmentNameInputSchema.optional(),
-    definition: segmentDefinitionSchema.optional(),
+    definition: segmentDefinitionSchema.optional().meta({
+      description: "The whole definition, as in shipmail_create_audience_segment.",
+      [PUBLISH_SUMMARY]: true,
+    }),
     idempotency_key: idempotencyKeySchema,
   })
   .refine((value) => value.name !== undefined || value.definition !== undefined, {
@@ -4423,7 +4456,7 @@ export const newsletterDomainSchema = z.object({
   domain_name: z.string(),
   from_local_part: z.string(),
   from_address: z.string(),
-  mail_from_domain: z.string(),
+  mail_from_domain: z.string().nullable(),
   reply_to_address: z.string().nullable(),
   status: z.enum(NEWSLETTER_DOMAIN_STATUSES),
   dkim_status: z.enum(NEWSLETTER_DOMAIN_RECORD_STATUSES),
@@ -4500,6 +4533,11 @@ export const newsletterSchema = z.object({
     .describe(
       "The issue's topics, each listed as an Atom category in the audience's feed and as a topic on its newsletter website.",
     ),
+  author_id: z.string().nullable().default(null),
+  removed_html: z
+    .array(z.string())
+    .optional()
+    .describe("What Shipmail takes out of the custom HTML before it sends."),
   track_engagement: z.boolean().describe("Whether this newsletter tracks opens and clicks."),
   add_utm_tags: z.boolean().describe("Whether this newsletter adds UTM tags to its links."),
   opened_count: z
@@ -4611,6 +4649,7 @@ export const newsletterPreviewSchema = z.object({
       kind: z.string(),
       severity: z.enum(["fail", "warn"]),
       message: z.string(),
+      removed: z.array(z.string()).optional(),
     }),
   ),
   url_breakdown: newsletterUrlBreakdownSchema,
@@ -4687,8 +4726,11 @@ export const createNewsletterDomainInputSchema = z.object({
   root_domain: domainNameSchema.describe("A domain you own, such as example.com."),
   subdomain: noControlString(253, "subdomain")
     .min(1)
+    .nullable()
     .optional()
-    .describe('A label under root_domain (default "news") or the full subdomain.'),
+    .describe(
+      'A label under root_domain (default "news"), the full subdomain, or null for the main domain.',
+    ),
   from_local_part: noControlString(64, "from_local_part")
     .optional()
     .describe('The part before @ in From. Default "updates".'),
@@ -4860,7 +4902,12 @@ const newsletterBlockResponseFields: NewsletterBlockFields = {
 // Described once on each blocks field rather than on every block type, which would repeat it in
 // the tool schema for each block type.
 const NEWSLETTER_BLOCKS_DESCRIPTION =
-  "Per-block visibility: channel all, email or web; segment_id with segment_rule in or not_in. Segment membership is fixed when the send is scheduled. The website shows a block as a reader in no segment sees it. Welcome emails take channel only.";
+  "Per-block visibility: channel all, email or web; segment_id with segment_rule in or not_in. Segment membership is fixed at scheduling. The website shows a block as a reader in no segment sees it. Welcome emails take channel only. background surface, accent, highlight or contrast puts a band of color behind a block; neighbors with the same one share it.";
+const NEWSLETTER_BLOCKS_SUMMARY = {
+  description: "Blocks as in shipmail_create_newsletter. Welcome emails take channel only.",
+  [PUBLISH_SUMMARY]: true,
+};
+const NEWSLETTER_DESIGN_SUMMARY = "A whole design, as in shipmail_update_audience_design.";
 
 function newsletterBlockSchema({
   text,
@@ -4920,36 +4967,89 @@ function newsletterBlockSchema({
     })
     .optional();
 
+  const background = z.enum(["surface", "accent", "highlight", "contrast"]).optional();
+  const eyebrow = text(80, "newsletter block eyebrow").nullish();
+  const sideOrCenter = z.enum(["left", "center"]).optional();
+
   return z.discriminatedUnion("type", [
-    z.object({
-      type: z.literal("heading"),
-      cover: z.enum(["agentic", "saas", "playful", "developer"]).optional(),
-      visibility,
-      text: blockText,
-      level: z.union([z.literal(1), z.literal(2), z.literal(3)]).optional(),
-    }),
+    z
+      .object({
+        type: z.literal("heading"),
+        cover: z.enum(["agentic", "saas", "playful", "developer"]).optional(),
+        cover_image_url: imageUrl.optional(),
+        visibility,
+        background,
+        text: blockText,
+        level: z.union([z.literal(1), z.literal(2), z.literal(3)]).optional(),
+        size: z.enum(["small", "medium", "large", "xlarge"]).optional(),
+        align: newsletterButtonAlignSchema.optional(),
+        eyebrow,
+      })
+      .refine((heading) => !heading.cover_image_url || !!heading.cover, {
+        path: ["cover_image_url"],
+        message: "Choose a cover style for the cover image, or use a hero block.",
+      })
+      .refine((heading) => !heading.cover || !(heading.size || heading.align || heading.eyebrow), {
+        path: ["cover"],
+        message: "A cover sets its own size and alignment and has no eyebrow. Remove them.",
+      }),
     z.object({
       type: z.literal("paragraph"),
       visibility,
+      background,
       body: richProse,
+      size: z.enum(["small", "large"]).optional(),
+      align: newsletterButtonAlignSchema.optional(),
+    }),
+    z
+      .object({
+        type: z.literal("hero"),
+        visibility,
+        background,
+        eyebrow,
+        title: blockText.max(200),
+        body: optionalText,
+        image_url: imageUrl.nullish(),
+        alt: text(300, "hero alt text").nullish(),
+        image_position: z.enum(["right", "below"]).optional(),
+        align: sideOrCenter,
+        button_label: text(120, "hero button label").nullish(),
+        button_url: linkUrl.nullish(),
+      })
+      .refine((hero) => !!hero.button_label === !!hero.button_url, {
+        path: ["button_url"],
+        message: "Give the button both a label and an address.",
+      }),
+    z.object({
+      type: z.literal("stats"),
+      visibility,
+      background,
+      items: z
+        .array(z.object({ value: blockText.max(12), label: blockText.max(80) }))
+        .min(2)
+        .max(4),
+      align: sideOrCenter,
     }),
     z.object({
       type: z.literal("list"),
       visibility,
+      background,
       ordered: z.boolean().optional(),
       items: z.array(richProse).min(1).max(50),
     }),
     z.object({
       type: z.literal("callout"),
       visibility,
+      background,
       title: optionalText,
       body: richProse,
       variant: newsletterCalloutVariantSchema.optional(),
     }),
     z.object({
       type: z.literal("button"),
-      color_role: z.enum(["accent", "text"]).optional(),
+      color_role: z.enum(["accent", "text", "highlight"]).optional(),
       visibility,
+      background,
       label: blockText.max(120),
       url: linkUrl,
       align: newsletterButtonAlignSchema.optional(),
@@ -4957,6 +5057,7 @@ function newsletterBlockSchema({
     z.object({
       type: z.literal("image"),
       visibility,
+      background,
       url: imageUrl,
       alt: blockText.max(300),
       align: newsletterButtonAlignSchema.optional(),
@@ -4981,6 +5082,7 @@ function newsletterBlockSchema({
     z.object({
       type: z.literal("video"),
       visibility,
+      background,
       video_url: videoUrl,
       thumbnail_url: imageUrl,
       label: blockText.max(160),
@@ -4988,6 +5090,7 @@ function newsletterBlockSchema({
     z.object({
       type: z.literal("columns"),
       visibility,
+      background,
       ratio: newsletterColumnRatioSchema.optional(),
       left: columnContent,
       right: columnContent,
@@ -4995,6 +5098,7 @@ function newsletterBlockSchema({
     z.object({
       type: z.literal("link_card"),
       visibility,
+      background,
       url: webUrl,
       title: text(160, "link card title").nullish(),
       description: text(360, "link card description").nullish(),
@@ -5006,6 +5110,7 @@ function newsletterBlockSchema({
       .object({
         type: z.literal("product"),
         visibility,
+        background,
         image_url: imageUrl,
         alt: trimmedText(300).min(1),
         name: trimmedText(100).min(1),
@@ -5023,6 +5128,7 @@ function newsletterBlockSchema({
     z.object({
       type: z.literal("gallery"),
       visibility,
+      background,
       images: z
         .array(
           z.object({
@@ -5047,6 +5153,7 @@ function newsletterBlockSchema({
       .object({
         type: z.literal("table"),
         visibility,
+        background,
         headers: z.array(trimmedText(80).min(1)).min(2).max(4),
         rows: z
           .array(z.array(trimmedText(300)).min(2).max(4))
@@ -5096,6 +5203,7 @@ function newsletterBlockSchema({
     z.object({
       type: z.literal("table_of_contents"),
       visibility,
+      background,
       title: trimmedText(80).nullish().describe("Omit or leave blank for no title."),
       depth: z
         .union([z.literal(2), z.literal(3)])
@@ -5109,6 +5217,7 @@ function newsletterBlockSchema({
     z.object({
       type: z.literal("link_list"),
       visibility,
+      background,
       title: optionalText,
       items: z
         .array(
@@ -5124,26 +5233,32 @@ function newsletterBlockSchema({
     z.object({
       type: z.literal("quote"),
       visibility,
+      background,
       body: richProse,
       cite: optionalText,
+      variant: z.enum(["bar", "large"]).optional(),
     }),
     z.object({
       type: z.literal("divider"),
       visibility,
+      background,
     }),
     z.object({
       type: z.literal("spacer"),
       visibility,
+      background,
       height: z.number().int().min(8).max(80).optional(),
     }),
     z.object({
       type: z.literal("code"),
       visibility,
+      background,
       code: multiline(10_000, "newsletter code block").min(1),
     }),
     z.object({
       type: z.literal("event"),
       visibility,
+      background,
       event_id: z
         .string()
         .regex(/^nwsevt_[0-9a-z]{24}$/, "Event ID must be nwsevt_ followed by 24 characters.")
@@ -5154,6 +5269,7 @@ function newsletterBlockSchema({
     z.object({
       type: z.literal("poll"),
       visibility,
+      background,
       question: pollText(160).describe(
         "Each email recipient can confirm one answer and change it later. Previews, test sends, web pages and feeds show read-only options.",
       ),
@@ -5173,6 +5289,7 @@ function newsletterBlockSchema({
     z.object({
       type: z.literal("custom_html"),
       visibility,
+      background,
       html: z.string().trim().min(1).max(250_000),
     }),
   ]);
@@ -5215,9 +5332,15 @@ const newsletterDraftFieldsInputSchema = {
     .max(100_000)
     .optional()
     .describe(
-      "Markdown that replaces blocks and body_html: send it without them. A callout is a ':::callout' line (optionally info, warning or success, then a title), the text, then a ':::' line. Raw HTML stays text.",
+      "Markdown that replaces blocks and body_html: send it without them. Callout: a ':::callout' line (optionally info, warning or success, then a title), the text, a ':::' line. Raw HTML stays text.",
     ),
-  send_window_hours: z.number().int().min(1).max(24).optional(),
+  send_window_hours: z
+    .number()
+    .int()
+    .min(1)
+    .max(24)
+    .optional()
+    .describe(NEWSLETTER_SEND_WINDOW_DESCRIPTION),
   archive_visibility: z
     .enum(NEWSLETTER_ARCHIVE_VISIBILITIES)
     .optional()
@@ -5254,6 +5377,7 @@ const newsletterDraftFieldsInputSchema = {
     .max(20)
     .optional()
     .describe("Up to 5 topics of 1 to 40 characters, each with a letter or digit."),
+  author_id: idSchema.nullish().describe("From shipmail_list_audience_authors."),
 } as const;
 
 const NEWSLETTER_DRAFT_ONLY = "Changes only on a draft or future scheduled newsletter.";
@@ -5374,6 +5498,7 @@ export const updateNewsletterInputSchema = z
     topics: newsletterDraftFieldsInputSchema.topics.describe(
       "Up to 5 topics of 1 to 40 characters, each with a letter or digit. [] removes them; a topics-only update also works on a sent issue.",
     ),
+    author_id: newsletterDraftFieldsInputSchema.author_id,
     idempotency_key: idempotencyKeySchema,
   })
   .refine(
@@ -5398,7 +5523,8 @@ export const updateNewsletterInputSchema = z
       value.subject_b !== undefined ||
       value.subject_test_percent !== undefined ||
       value.subject_test_hours !== undefined ||
-      value.topics !== undefined,
+      value.topics !== undefined ||
+      value.author_id !== undefined,
     {
       message: "Provide at least one newsletter field to update.",
     },
@@ -5509,13 +5635,97 @@ export const updateAudienceDesignInputSchema = z.object({
 
 export const publishAudienceDesignInputSchema = newsletterDesignPublishSchema.extend({
   id: idSchema,
-  expected_draft: newsletterDesignPublishSchema.shape.expected_draft.describe(
-    "The complete design the user approved after previewing it.",
-  ),
+  expected_draft: newsletterDesignPublishSchema.shape.expected_draft.meta({
+    description: "The complete draft design the user approved after previewing it.",
+    [PUBLISH_SUMMARY]: true,
+  }),
+});
+
+const previewDesignField = newsletterDesignSchema
+  .optional()
+  .meta({ description: NEWSLETTER_DESIGN_SUMMARY, [PUBLISH_SUMMARY]: true });
+const previewViewsField = newsletterDesignPreviewSchema.shape.views.unwrap().optional();
+
+/** What a picture tool returns as JSON. The pictures themselves are image content. */
+const previewPicturesOutputFields = {
+  images: z.array(newsletterPreviewImageSchema.omit({ data: true })),
+  truncated: z.boolean(),
+};
+
+export const previewAudienceDesignInputSchema = z.object({
+  id: idSchema,
+  design: previewDesignField,
+  layout: newsletterDesignPreviewSchema.shape.layout
+    .unwrap()
+    .optional()
+    .describe("The sample content to show. Default modern."),
+  views: previewViewsField.describe("Default desktop."),
+});
+export const audienceDesignPreviewOutputSchema = z.object({
+  preview: newsletterDesignPreviewResultSchema
+    .omit({ html: true })
+    .extend(previewPicturesOutputFields),
+});
+
+export const previewNewsletterImagesInputSchema = z.object({
+  id: idSchema,
+  design: previewDesignField,
+  views: previewViewsField.describe("Default desktop."),
+});
+export const newsletterPreviewImagesOutputSchema = z.object({
+  preview: newsletterPreviewImagesSchema.extend(previewPicturesOutputFields),
+});
+
+export const listNewsletterStartingPointsInputSchema = z.object({
+  kind: z.enum(NEWSLETTER_STARTING_POINT_KINDS),
+  id: idSchema.optional().describe("Return only this one, with its blocks or design."),
+  audience_id: idSchema.optional().describe("Keeps its logo and accent color in the designs."),
+  cover: z.enum(["agentic", "saas", "playful", "developer"]).optional(),
+  language: z.enum(["en", "fr", "es"]).optional(),
+});
+export const newsletterStartingPointsOutputSchema = z.object({
+  data: z.array(newsletterStartingPointSchema),
+});
+
+export const audienceWebsiteOutputSchema = z.object({ website: newsletterWebsiteSchema });
+export const updateAudienceWebsiteInputSchema = newsletterWebsiteUpdateSchema.extend({
+  audience_id: idSchema,
+  idempotency_key: idempotencyKeySchema,
+});
+export const previewAudienceWebsiteInputSchema = z.object({
+  audience_id: idSchema,
+  changes: newsletterWebsiteUpdateSchema.optional().meta({
+    description: "The fields of shipmail_update_audience_website to try.",
+    [PUBLISH_SUMMARY]: true,
+  }),
+  views: previewViewsField.describe("Also show the home page as pictures."),
+});
+export const audienceWebsitePreviewOutputSchema = z.object({
+  preview: newsletterWebsitePreviewResultSchema.extend(previewPicturesOutputFields),
+});
+export const setAudienceWebsiteDomainInputSchema = newsletterWebsiteDomainSchema.extend({
+  audience_id: idSchema,
+  idempotency_key: idempotencyKeySchema,
+});
+
+export const audienceAuthorOutputSchema = z.object({ author: newsletterAuthorSchema });
+export const audienceAuthorsOutputSchema = z.object({ data: z.array(newsletterAuthorSchema) });
+export const createAudienceAuthorInputSchema = newsletterAuthorCreateSchema.extend({
+  audience_id: idSchema,
+  idempotency_key: idempotencyKeySchema,
+});
+export const updateAudienceAuthorInputSchema = newsletterAuthorUpdateSchema.extend({
+  audience_id: idSchema,
+  author_id: idSchema,
+  idempotency_key: idempotencyKeySchema,
+});
+export const deleteAudienceAuthorInputSchema = z.object({
+  audience_id: idSchema,
+  author_id: idSchema,
 });
 
 export const previewNewsletterInputSchema = z.object({
-  design: newsletterDesignSchema.optional().describe("Preview with this design without saving it."),
+  design: previewDesignField,
   id: idSchema,
   preview_as: z
     .discriminatedUnion("type", [
@@ -6041,6 +6251,8 @@ export const bookingPageSchema = z.object({
   buffer_minutes: z.number(),
   minimum_notice_minutes: z.number(),
   max_advance_days: z.number(),
+  zoom_cloud_recording: z.boolean(),
+  zoom_meeting_summary: z.boolean(),
   last_bookable_date: z.iso.date().nullable(),
   redirect_url: z.string().nullable(),
   conferencing_provider: z.enum(CONFERENCING_PROVIDER_IDS).nullable(),
@@ -6358,44 +6570,41 @@ const bookingPageSchedulingInputShape = {
     .literal(BOOKING_PAGE_FOLLOW_UP_MINUTES)
     .nullish()
     .describe("null turns it off."),
-  follow_up_message: z.string().max(2000).nullish().describe("Up to 2000 characters."),
+  follow_up_message: z.string().max(2000).nullish(),
 };
 
-const bookingPageDestinationAndDate = {
-  last_bookable_date: z.iso
-    .date()
-    .nullish()
-    .describe("Inclusive YYYY-MM-DD in the page time zone. Null clears."),
+const bookingPageCopyOptions = {
+  zoom_cloud_recording: z.boolean().optional().describe("False uses Zoom defaults."),
+  zoom_meeting_summary: z.boolean().optional().describe("False uses Zoom defaults."),
+  last_bookable_date: z.iso.date().nullish().describe("Inclusive local date. Null clears."),
   redirect_url: z
     .url({ protocol: /^https$/ })
     .max(2048)
     .nullish()
-    .describe("HTTPS redirect after booking (paid plan or trial). Null shows confirmation."),
+    .describe("Paid/trial HTTPS URL. Null confirms."),
 };
 
 const describedBookingPageSchedulingInputShape = {
-  ...bookingPageDestinationAndDate,
+  ...bookingPageCopyOptions,
   ...bookingPageSchedulingInputShape,
   duration_options: bookingPageSchedulingInputShape.duration_options.describe(
-    "Unique lengths, must include duration_minutes. [] offers only the default.",
+    "Unique, must include duration_minutes. [] for default.",
   ),
   weekly_hours: bookingPageSchedulingInputShape.weekly_hours.describe(
-    "Overrides window. Max 4 intervals/day, no overlaps. Sunday=0.",
+    "Overrides window. ≤4 disjoint slots/day. Sunday=0.",
   ),
   date_overrides: bookingPageSchedulingInputShape.date_overrides.describe(
-    "Replaces every override. Page time zone, no overlaps, up to 366 days each. Empty intervals close dates. [] clears all.",
+    "Replaces every override. Disjoint local dates ≤366 days. Empty intervals close dates. [] clears.",
   ),
-  max_bookings_per_day: bookingPageSchedulingInputShape.max_bookings_per_day.describe(
-    "Page time zone. Null removes cap.",
-  ),
-  max_bookings_per_week: bookingPageSchedulingInputShape.max_bookings_per_week.describe(
-    "Mon-Sun. Null removes cap.",
-  ),
+  max_bookings_per_day:
+    bookingPageSchedulingInputShape.max_bookings_per_day.describe("Page zone. Null uncaps."),
+  max_bookings_per_week:
+    bookingPageSchedulingInputShape.max_bookings_per_week.describe("Mon-Sun. Null uncaps."),
   reminder_minutes_before: bookingPageSchedulingInputShape.reminder_minutes_before.describe(
-    "Unique offsets. [] or null disables.",
+    "Unique. [] or null disables.",
   ),
   follow_up_minutes_after: bookingPageSchedulingInputShape.follow_up_minutes_after.describe(
-    "Needs a saved or supplied follow_up_message. Null disables email.",
+    "Needs saved or supplied follow_up_message. Null disables.",
   ),
 } as const;
 
@@ -6424,11 +6633,11 @@ export const createBookingPageInputSchema = z.object({
     .describe("Connect to mailbox first."),
   active: z.boolean().optional(),
   additional_attendees: z.array(emailSchema).max(10).optional(),
-  notify_host: z.boolean().optional().describe("Email booking changes. Default true."),
+  notify_host: z.boolean().optional().describe("Email changes. Default true."),
   require_email_verification: z
     .boolean()
     .optional()
-    .describe("Email code for page and one-off links. Default false."),
+    .describe("Email code on page/links. Default false."),
   questions: z.array(bookingPageQuestionInputSchema).max(10).optional(),
   ...describedBookingPageSchedulingInputShape,
   idempotency_key: idempotencyKeySchema,
@@ -6438,7 +6647,7 @@ export const duplicateBookingPageInputSchema = z.strictObject({
   id: idSchema,
   name: noControlString(120, "name").min(1).optional(),
   slug: bookingSlugSchema.optional(),
-  ...bookingPageDestinationAndDate,
+  ...bookingPageCopyOptions,
   idempotency_key: idempotencyKeySchema,
 });
 
@@ -6469,7 +6678,7 @@ export const updateBookingPageInputSchema = z.object({
     .array(bookingPageQuestionInputSchema)
     .max(10)
     .optional()
-    .describe("Keep existing question IDs. [] clears all."),
+    .describe("Keep question IDs. [] clears."),
   ...describedBookingPageSchedulingInputShape,
   idempotency_key: idempotencyKeySchema,
 });
@@ -6628,7 +6837,7 @@ const welcomeStepFieldsInputSchema = {
 } as const;
 
 const welcomeBodyInputSchema = {
-  blocks: welcomeStepFieldsInputSchema.blocks.describe(NEWSLETTER_BLOCKS_DESCRIPTION),
+  blocks: welcomeStepFieldsInputSchema.blocks.meta(NEWSLETTER_BLOCKS_SUMMARY),
   content_markdown: welcomeStepFieldsInputSchema.content_markdown.describe(
     "Markdown that replaces blocks: send it without them. Callout: a ':::callout' line, the text, a ':::' line.",
   ),

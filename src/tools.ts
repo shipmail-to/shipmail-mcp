@@ -1,6 +1,7 @@
 import type { McpServer } from "@modelcontextprotocol/server";
 import type { ShipmailClient } from "shipmail";
 
+import { registerAudienceWebsiteTools } from "./tools/audience-website.js";
 import { registerAudienceTools } from "./tools/audiences.js";
 import { registerAutomationTools } from "./tools/automations.js";
 import { registerBookingSettingsTools, registerBookingTools } from "./tools/booking.js";
@@ -61,6 +62,7 @@ const TOOL_GROUPS: readonly ((context: ToolContext) => void)[] = [
   registerTemplateTools,
   registerNewsletterTools,
   registerAudienceTools,
+  registerAudienceWebsiteTools,
   registerNewsletterFlowTools,
   registerSubscriberTools,
   registerCalendarTools,
