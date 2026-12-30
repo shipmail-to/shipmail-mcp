@@ -326,7 +326,7 @@
       "patch": {
         "operationId": "updateCalendarEvent",
         "summary": "Update a calendar event",
-        "description": "Changes a whole event. An occurrence id from a list with expand=true is refused with 422; use the series id from a list without expand. An event of a subscribed calendar (an xevt_ id) is read-only and refused with 422.",
+        "description": "Changes a whole event. An occurrence id from a list with expand=true is refused with 422; use the series id from a list without expand. On an event of a subscribed calendar (an xevt_ id), only free_busy_status can change: free stops the event taking the owner's time, busy makes it take it. The other calendar is not changed, and any other field is refused with 422. It needs a credential that may read the owner's subscriptions; otherwise the id is 404.",
         "tags": ["Calendar"],
         "x-rate-limit-tier": "write",
         "x-scope": "calendar:write",
@@ -381,7 +381,7 @@
       "delete": {
         "operationId": "deleteCalendarEvent",
         "summary": "Delete a calendar event",
-        "description": "Deletes a whole event. An occurrence id from a list with expand=true is refused with 422; use the series id from a list without expand. An event of a subscribed calendar (an xevt_ id) is read-only and refused with 422.",
+        "description": "Deletes a whole event. An occurrence id from a list with expand=true is refused with 422; use the series id from a list without expand. An event of a subscribed calendar (an xevt_ id) cannot be deleted and is refused with 422.",
         "tags": ["Calendar"],
         "x-rate-limit-tier": "write",
         "x-scope": "calendar:write",
@@ -2339,6 +2339,74 @@
         ]
       }
     },
+    "/domains/{id}/dns-setup-link": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/ResourceId"
+        }
+      ],
+      "post": {
+        "operationId": "createDomainDnsSetupLink",
+        "summary": "Create a DNS setup link for a domain",
+        "description": "Create a public page where the owner of the domain's DNS adds the records without a Shipmail account. When automatic_setup_provider names their DNS provider, one approval there adds every missing record; otherwise the page lists the records to copy. The page shows which records Shipmail has found. The link works for 14 days. Creating a new link turns off the previous one, including a link created in the dashboard. The url is returned once and Shipmail keeps no copy, so Idempotency-Key is rejected. For a mailbox domain, automatic setup also moves incoming mail to Shipmail. The API key's person must be an Owner or Administrator with access to every mailbox.",
+        "tags": ["Domains"],
+        "x-rate-limit-tier": "write",
+        "x-scope": "domains:write",
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "oauth2": ["domains:write"]
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ShipmailOrganization"
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "DNS setup link created. Save the url now.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DnsSetupLink"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request carries an Idempotency-Key header, which this endpoint does not accept.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/AuthenticationError"
+          },
+          "403": {
+            "$ref": "#/components/responses/AuthorizationError"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFoundError"
+          },
+          "409": {
+            "$ref": "#/components/responses/ConflictError"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimitError"
+          }
+        }
+      }
+    },
     "/domains/{id}/dns-records": {
       "parameters": [
         {
@@ -3209,7 +3277,7 @@
       "post": {
         "operationId": "createTransactionalDomain",
         "summary": "Create a transactional domain",
-        "description": "Step 1 of transactional email setup: create a sending subdomain of a verified domain of the organization, such as mail.example.com from root_domain example.com and subdomain mail. The 201 response lists the dns_records to publish at the DNS host; then call POST /transactional-domains/{id}/verify, create a sender with POST /transactional-senders, and send with POST /messages or an SMTP credential. dns_records is empty while setup has not finished: send the same request again to resume a setup that stopped part way. The API key's person must be an Owner or Admin with access to every mailbox. A key limited to domains reaches only the subdomains of the root domains it lists; a key limited to mailboxes reaches no transactional domain. Guide: https://shipmail.to/docs/features/transactional-email",
+        "description": "Step 1 of transactional email setup: create a sending subdomain of a hosted or external domain, such as mail.example.com from root_domain example.com and subdomain mail. For an external domain publish the TXT record in details[0].params of the 422 transactional_ownership_required response, then repeat this request. The 201 response lists the dns_records to publish at the DNS host; then call POST /transactional-domains/{id}/verify, create a sender with POST /transactional-senders, and send with POST /messages or an SMTP credential. dns_records is empty while setup has not finished: send the same request again to resume a setup that stopped part way. The API key's person must be an Owner or Admin with access to every mailbox. A key limited to domains reaches only the subdomains of the root domains it lists; a key limited to mailboxes reaches no transactional domain. Guide: https://shipmail.to/docs/features/transactional-email",
         "tags": ["Transactional Email"],
         "x-rate-limit-tier": "write",
         "x-scope": "domains:write",
@@ -3531,6 +3599,81 @@
         }
       }
     },
+    "/transactional-domains/{id}/dns-setup-link": {
+      "parameters": [
+        {
+          "name": "id",
+          "in": "path",
+          "required": true,
+          "description": "Transactional domain ID (txdom_...).",
+          "schema": {
+            "type": "string",
+            "pattern": "^txdom_[0-9a-z]{24}$"
+          }
+        }
+      ],
+      "post": {
+        "operationId": "createTransactionalDomainDnsSetupLink",
+        "summary": "Create a DNS setup link for a transactional domain",
+        "description": "Create a public page where the owner of the domain's DNS adds the records without a Shipmail account. When automatic_setup_provider names their DNS provider, one approval there adds every missing record; otherwise the page lists the records to copy. The page shows which records Shipmail has found. The link works for 14 days. Creating a new link turns off the previous one, including a link created in the dashboard. The url is returned once and Shipmail keeps no copy, so Idempotency-Key is rejected. The API key's person must be an Owner or Administrator with access to every mailbox.",
+        "tags": ["Transactional Email"],
+        "x-rate-limit-tier": "write",
+        "x-scope": "domains:write",
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "oauth2": ["domains:write"]
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ShipmailOrganization"
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "DNS setup link created. Save the url now.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DnsSetupLink"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request carries an Idempotency-Key header, which this endpoint does not accept.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/AuthenticationError"
+          },
+          "403": {
+            "$ref": "#/components/responses/AuthorizationError"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFoundError"
+          },
+          "409": {
+            "$ref": "#/components/responses/ConflictError"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimitError"
+          }
+        }
+      }
+    },
     "/transactional-senders": {
       "get": {
         "operationId": "listTransactionalSenders",
@@ -3603,7 +3746,7 @@
       "post": {
         "operationId": "createTransactionalSender",
         "summary": "Create a transactional sender",
-        "description": "Step 3 of transactional email setup, once the transactional domain is verified: create a sender address local_part@<domain name>, such as hello@mail.example.com. Replies go to mailbox_id, whose address becomes the sender's Reply-To. Then send with POST /messages and from set to the sender address (a first send to your own address is the test send), or create an SMTP credential with POST /smtp-credentials. The API key's person must be an Owner or Admin with access to every mailbox. The API key must reach mailbox_id and the transactional domain: a key limited to mailboxes cannot create a sender. Guide: https://shipmail.to/docs/features/transactional-email",
+        "description": "Step 3 of transactional email setup, once the transactional domain is verified: create a sender address local_part@<domain name>, such as hello@mail.example.com. Replies go to reply_to or the selected mailbox. Paid mailbox plans outside trial without a hosted mailbox can omit mailbox_id when setting reply_to with an unrestricted key. Then send with POST /messages and from set to the sender address (a first send to your own address is the test send), or create an SMTP credential with POST /smtp-credentials. The API key's person must be an Owner or Admin with access to every mailbox. The API key must reach mailbox_id and the transactional domain: a key limited to mailboxes cannot create a sender. Guide: https://shipmail.to/docs/features/transactional-email",
         "tags": ["Transactional Email"],
         "x-rate-limit-tier": "write",
         "x-scope": "mailboxes:write",
@@ -3767,7 +3910,7 @@
       "patch": {
         "operationId": "updateTransactionalSender",
         "summary": "Update a transactional sender",
-        "description": "Change a transactional sender. Send at least one of state, mailbox_id and refuse_disposable. A move to mailbox_id applies first, then state, then refuse_disposable; each is its own step, so one that fails leaves the earlier ones in place. There is no delete: turn a sender off with state disabled. The API key's person must be an Owner or Admin with access to every mailbox. The API key must reach the sender's mailbox and, for a move, the new one.",
+        "description": "Change a transactional sender. Send at least one of state, mailbox_id, reply_to and refuse_disposable. Replies to the previous mailbox or its aliases follow the move. Other reply addresses stay the same. A move to mailbox_id applies first, then state, reply_to and refuse_disposable; each is its own step, so one that fails leaves the earlier ones in place. There is no delete: turn a sender off with state disabled. The API key's person must be an Owner or Admin with access to every mailbox. The API key must reach the sender's mailbox and, for a move, the new one.",
         "tags": ["Transactional Email"],
         "x-rate-limit-tier": "write",
         "x-scope": "mailboxes:write",
@@ -14462,6 +14605,80 @@
         }
       }
     },
+    "/newsletter-domains/{id}/dns-setup-link": {
+      "parameters": [
+        {
+          "name": "id",
+          "in": "path",
+          "required": true,
+          "description": "Newsletter domain ID (nwsdom_...).",
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "post": {
+        "operationId": "createNewsletterDomainDnsSetupLink",
+        "summary": "Create a DNS setup link for a newsletter domain",
+        "description": "Create a public page where the owner of the domain's DNS adds the records without a Shipmail account. When automatic_setup_provider names their DNS provider, one approval there adds every missing record; otherwise the page lists the records to copy. The page shows which records Shipmail has found. The link works for 14 days. Creating a new link turns off the previous one, including a link created in the dashboard. The url is returned once and Shipmail keeps no copy, so Idempotency-Key is rejected. A domain that sends from the main domain has no automatic setup. The API key's person must be an Owner or Administrator with access to every mailbox, and a key limited to mailboxes, domains or audiences is refused.",
+        "tags": ["Newsletters"],
+        "x-rate-limit-tier": "write",
+        "x-scope": "newsletters:write",
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "oauth2": ["newsletters:write"]
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ShipmailOrganization"
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "DNS setup link created. Save the url now.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DnsSetupLink"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request carries an Idempotency-Key header, which this endpoint does not accept.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/AuthenticationError"
+          },
+          "403": {
+            "$ref": "#/components/responses/AuthorizationError"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFoundError"
+          },
+          "409": {
+            "$ref": "#/components/responses/ConflictError"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimitError"
+          }
+        }
+      }
+    },
     "/newsletters/{id}": {
       "get": {
         "operationId": "getNewsletter",
@@ -20184,7 +20401,7 @@
           },
           "read_only": {
             "type": "boolean",
-            "description": "True for an event of a subscribed calendar (an xevt_ id), which cannot be changed or deleted. Such an event has no uid, description, location, attendees or organizer; its title is null unless the calendar shows titles, and free_busy_status says whether it takes the owner's time."
+            "description": "True for an event of a subscribed calendar (an xevt_ id). Only its free_busy_status can be updated, and it cannot be deleted. Such an event has no uid, description, location, attendees or organizer; its title is null unless the calendar shows titles, and free_busy_status says whether it takes the owner's time."
           }
         }
       },
@@ -23318,7 +23535,7 @@
           },
           "root_domain": {
             "type": "string",
-            "description": "The organization's verified domain it belongs to.",
+            "description": "The parent domain, which may be hosted elsewhere.",
             "examples": ["example.com"]
           },
           "status": {
@@ -23355,7 +23572,7 @@
             "type": "string",
             "minLength": 1,
             "maxLength": 253,
-            "description": "A verified domain of the organization, such as example.com. Lowercased."
+            "description": "The parent domain, such as example.com. Lowercased."
           },
           "subdomain": {
             "type": "string",
@@ -23434,7 +23651,8 @@
       },
       "CreateTransactionalSenderRequest": {
         "type": "object",
-        "required": ["domain_id", "mailbox_id", "local_part", "display_name"],
+        "required": ["domain_id", "local_part", "display_name"],
+        "anyOf": [{ "required": ["mailbox_id"] }, { "required": ["reply_to"] }],
         "properties": {
           "domain_id": {
             "type": "string",
@@ -23444,7 +23662,13 @@
           "mailbox_id": {
             "type": "string",
             "format": "uuid",
-            "description": "The mailbox that receives replies. Its address becomes the sender's Reply-To on every send that sets none."
+            "description": "The mailbox that controls sender access. Receives replies unless reply_to is set."
+          },
+          "reply_to": {
+            "type": "string",
+            "format": "email",
+            "maxLength": 254,
+            "description": "Default reply address, including an address hosted elsewhere."
           },
           "local_part": {
             "type": "string",
@@ -23472,7 +23696,13 @@
           "mailbox_id": {
             "type": "string",
             "format": "uuid",
-            "description": "Move the sender to another reply mailbox."
+            "description": "Move the sender to another mailbox. Replies to the previous mailbox or its aliases follow the move. Other reply addresses stay the same."
+          },
+          "reply_to": {
+            "type": "string",
+            "format": "email",
+            "maxLength": 254,
+            "description": "Default reply address for new sends, including an address hosted elsewhere."
           },
           "refuse_disposable": {
             "type": "boolean",
@@ -25483,6 +25713,30 @@
           "dmarc_managed_externally": {
             "type": "boolean",
             "description": "True if a non-shipmail DMARC record is already published for this domain."
+          }
+        }
+      },
+      "DnsSetupLink": {
+        "type": "object",
+        "required": ["object", "url", "expires_at", "automatic_setup_provider"],
+        "properties": {
+          "object": {
+            "type": "string",
+            "const": "dns_setup_link"
+          },
+          "url": {
+            "type": "string",
+            "format": "uri",
+            "description": "The public page. Send it to the person who manages the domain's DNS. Shown once."
+          },
+          "expires_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "14 days after creation."
+          },
+          "automatic_setup_provider": {
+            "type": ["string", "null"],
+            "description": "The DNS provider that can add the missing records after one approval, for example Cloudflare. null when someone adds them by hand, or when no record is missing. For a mailbox domain it is also null while a switch of incoming mail would be too early: before the organization has a plan or can start a trial, or while the domain receives mail at another provider and the other records are not found. It is also null for a domain that keeps its own DMARC policy."
           }
         }
       },

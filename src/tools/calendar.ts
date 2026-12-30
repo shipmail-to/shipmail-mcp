@@ -65,7 +65,7 @@ export function registerCalendarTools({ defineTool, client }: ToolContext): void
     name: "shipmail_update_calendar_event",
     title: "Update Calendar Event",
     description:
-      "Update a calendar event series. Read-only events and expanded occurrence ids are refused: take the series id from a list without expand. Omitted fields stay; null clears an optional field. A repeating event cannot outlast the gap to its next occurrence.",
+      "Update a calendar event series. Expanded occurrence ids are refused: take the series id from a list without expand. An xevt_ event of a subscribed calendar accepts only free_busy_status: free stops it blocking the owner's time, busy makes it block. Omitted fields stay; null clears an optional field. A repeating event cannot outlast the gap to its next occurrence.",
     inputSchema: updateCalendarEventInputSchema,
     outputSchema: calendarEventMutationOutputSchema,
     idempotentHint: true,

@@ -480,6 +480,13 @@ export const createdSmtpCredentialSchema = smtpCredentialSchema.extend({
   password: z.string(),
 });
 
+export const dnsSetupLinkSchema = z.object({
+  object: z.literal("dns_setup_link"),
+  url: z.string(),
+  expires_at: z.string(),
+  automatic_setup_provider: z.string().nullable(),
+});
+
 export const transactionalDnsRecordSchema = z.object({
   key: z.string(),
   type: z.string(),
@@ -1970,6 +1977,7 @@ export const mailboxAppPasswordsOutputSchema = z.object({
 export const createdSmtpCredentialOutputSchema = z.object({
   smtp_credential: createdSmtpCredentialSchema,
 });
+export const dnsSetupLinkOutputSchema = z.object({ dns_setup_link: dnsSetupLinkSchema });
 export const smtpCredentialsOutputSchema = z.object({
   smtp_credentials: z.object({
     object: z.literal("list"),
@@ -2495,10 +2503,12 @@ const transactionalSenderIdSchema = z
   );
 const transactionalMailboxIdSchema = z
   .uuid("mailbox_id must be a mailbox UUID.")
-  .describe("Gets replies; its address is the Reply-To when a send sets none.");
+  .describe("Controls access and receives replies unless another reply address is set.");
 export const listTransactionalDomainsInputSchema = z.object({});
 export const createTransactionalDomainInputSchema = z.object({
-  root_domain: domainNameSchema.describe("A verified domain of the organization."),
+  root_domain: domainNameSchema.describe(
+    "Your domain, including one hosted elsewhere. Verify external sending names by TXT.",
+  ),
   subdomain: z
     .string()
     .trim()
@@ -2517,7 +2527,12 @@ export const listTransactionalSendersInputSchema = z.object({
 });
 export const createTransactionalSenderInputSchema = z.object({
   domain_id: transactionalDomainIdSchema.describe("A verified transactional domain."),
-  mailbox_id: transactionalMailboxIdSchema,
+  mailbox_id: transactionalMailboxIdSchema.optional(),
+  reply_to: z
+    .email()
+    .max(254)
+    .optional()
+    .describe("Default reply address. Required without a hosted mailbox."),
   local_part: z
     .string()
     .trim()
@@ -2554,6 +2569,7 @@ export const updateTransactionalSenderInputSchema = z
     id: transactionalSenderIdSchema,
     state: z.enum(["active", "disabled"] as const).optional(),
     mailbox_id: transactionalMailboxIdSchema.optional(),
+    reply_to: z.email().max(254).optional(),
     refuse_disposable: z
       .boolean()
       .optional()
@@ -2564,8 +2580,9 @@ export const updateTransactionalSenderInputSchema = z
     (value) =>
       value.state !== undefined ||
       value.mailbox_id !== undefined ||
+      value.reply_to !== undefined ||
       value.refuse_disposable !== undefined,
-    { message: "Provide state, mailbox_id or refuse_disposable." },
+    { message: "Provide state, mailbox_id, reply_to or refuse_disposable." },
   );
 export const createMailboxFolderInputSchema = z.object({
   id: idSchema,
@@ -5856,7 +5873,7 @@ export const calendarEventSchema = z.object({
     .boolean()
     .optional()
     .describe(
-      "True for an event of a subscribed calendar (an xevt_ id): it cannot be updated or deleted, and its title is null unless the calendar shows titles.",
+      "True for an event of a subscribed calendar (an xevt_ id): only free_busy_status can be updated, and its title is null unless the calendar shows titles.",
     ),
 });
 

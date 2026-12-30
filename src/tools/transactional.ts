@@ -32,7 +32,7 @@ export function registerTransactionalTools({ defineTool, client }: ToolContext):
     name: "shipmail_create_transactional_domain",
     title: "Create Transactional Domain",
     description:
-      "Setup step 1: a subdomain of a verified domain. Publish dns_records. Same values resume a setup.",
+      "Step 1: for an external domain, publish the requested TXT and retry. Then publish dns_records.",
     inputSchema: createTransactionalDomainInputSchema,
     outputSchema: transactionalDomainOutputSchema,
     idempotentHint: true,
@@ -100,7 +100,7 @@ export function registerTransactionalTools({ defineTool, client }: ToolContext):
     name: "shipmail_create_transactional_sender",
     title: "Create Transactional Sender",
     description:
-      "Setup step 3: a sender address on a verified transactional domain. Replies go to mailbox_id.",
+      "Step 3: choose a sender on a verified subdomain. Use mailbox_id or an external reply_to.",
     inputSchema: createTransactionalSenderInputSchema,
     outputSchema: transactionalSenderOutputSchema,
     idempotentHint: false,
@@ -127,7 +127,7 @@ export function registerTransactionalTools({ defineTool, client }: ToolContext):
     name: "shipmail_update_transactional_sender",
     title: "Update Transactional Sender",
     description:
-      "Disable, enable, move replies to mailbox_id (applied first) or refuse disposable domains.",
+      "Move a sender, change its state or reply_to address, or refuse disposable domains.",
     inputSchema: updateTransactionalSenderInputSchema,
     outputSchema: transactionalSenderOutputSchema,
     idempotentHint: true,

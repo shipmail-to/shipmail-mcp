@@ -331,6 +331,19 @@ describe("calendar + booking MCP tools", () => {
     expect(sc.event?.read_only).toBe(true);
   });
 
+  test("update_calendar_event marks a subscribed event free", async () => {
+    const client = await buildPair(() =>
+      mutationEventPayload({ id: "xevt_abc", free_busy_status: "free", read_only: true }),
+    );
+    const result = await client.callTool({
+      name: "shipmail_update_calendar_event",
+      arguments: { id: "xevt_abc", mailbox: ADDRESS, free_busy_status: "free" },
+    });
+    expect(result.isError).toBeFalsy();
+    const sc = result.structuredContent as { event?: { free_busy_status?: string } };
+    expect(sc.event?.free_busy_status).toBe("free");
+  });
+
   test("get_calendar_event forwards the mailbox query param", async () => {
     const client = await buildPair(() => eventPayload());
     await client.callTool({

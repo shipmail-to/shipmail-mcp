@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.9.25 (2026-12-30)
+
+
+### Features
+
+* create a DNS setup link that lets the owner of a mailbox, newsletter or transactional domain approve its records at their DNS provider
+* mark events of subscribed calendars free or busy with free_busy_status
+* send transactional email from domains hosted elsewhere, with a reply_to address in place of a mailbox
+
 ## 0.9.24 (2026-12-26)
 
 

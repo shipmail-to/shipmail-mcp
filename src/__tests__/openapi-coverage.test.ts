@@ -31,6 +31,7 @@ import {
   createWebhookInputSchema,
   customerSchema,
   deliveryStatusSchema,
+  dnsSetupLinkSchema,
   docsSearchResultSchema,
   emailCopySchema,
   eventQueueSchema,
@@ -114,6 +115,10 @@ import { registerTools } from "../tools.js";
 const OPENAPI_PATH = fileURLToPath(new URL("../../fixtures/openapi.json", import.meta.url));
 
 const INTENTIONALLY_EXCLUDED: Readonly<Record<string, string>> = {
+  createNewsletterDomainDnsSetupLink:
+    "shipmail_create_dns_setup_link covers every kind of domain and calls this endpoint for a newsletter domain id.",
+  createTransactionalDomainDnsSetupLink:
+    "shipmail_create_dns_setup_link covers every kind of domain and calls this endpoint for a transactional domain id.",
   getCapabilities:
     "Capability discovery describes the MCP catalog and cannot itself be an MCP business tool.",
   registerDomain:
@@ -540,6 +545,11 @@ const OPENAPI_SCHEMA_COVERAGE = [
   {
     componentName: "CreateSmtpCredentialRequest",
     mcpKeys: createSmtpCredentialInputSchema.keyof().options,
+    mcpOnlyKeys: [],
+  },
+  {
+    componentName: "DnsSetupLink",
+    mcpKeys: dnsSetupLinkSchema.keyof().options,
     mcpOnlyKeys: [],
   },
   {

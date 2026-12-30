@@ -96,6 +96,7 @@ const SESSION_LIMITS: Readonly<Record<string, number>> = {
   shipmail_publish_template: 20,
   shipmail_restore_template_version: 20,
   shipmail_verify_domain: 30,
+  shipmail_create_dns_setup_link: 10,
   shipmail_search_domains: 20,
   shipmail_create_audience: 20,
   shipmail_update_audience: 20,

@@ -37,6 +37,13 @@ const domain = {
   created_at: "2026-11-08T09:00:00.000Z",
 };
 
+const dnsSetupLink = {
+  object: "dns_setup_link",
+  url: "https://shipmail.to/dns/token",
+  expires_at: "2027-01-13T10:00:00.000Z",
+  automatic_setup_provider: "Cloudflare",
+};
+
 const sender = {
   object: "transactional_sender",
   id: "txbind_0123456789abcdefghjkmnpq",
@@ -53,6 +60,9 @@ const sender = {
 
 function respond(request: CapturedRequest): Response {
   if (request.method === "DELETE") return new Response(null, { status: 204 });
+  if (request.url.pathname.endsWith("/dns-setup-link")) {
+    return Response.json(dnsSetupLink, { status: 201 });
+  }
   const isSender = request.url.pathname.includes("/transactional-senders");
   const item = isSender ? sender : domain;
   const isCollection =
@@ -92,6 +102,35 @@ async function buildPair(captured: CapturedRequest[]) {
   await Promise.all([server.connect(serverTransport), client.connect(clientTransport)]);
   return client;
 }
+
+test("the DNS setup link tool calls the endpoint for the kind of domain", async () => {
+  const captured: CapturedRequest[] = [];
+  const client = await buildPair(captured);
+  const results = [
+    await client.callTool({
+      name: "shipmail_create_dns_setup_link",
+      arguments: { id: "550e8400-e29b-41d4-a716-446655440000" },
+    }),
+    await client.callTool({
+      name: "shipmail_create_dns_setup_link",
+      arguments: { id: "nwsdom_0123456789abcdefghjkmnpq" },
+    }),
+    await client.callTool({
+      name: "shipmail_create_dns_setup_link",
+      arguments: { id: domain.id },
+    }),
+  ];
+  for (const result of results) {
+    expect(result.isError).toBeFalsy();
+    expect(result.structuredContent).toEqual({ dns_setup_link: dnsSetupLink });
+  }
+  expect(captured.map((request) => `${request.method} ${request.url.pathname}`)).toEqual([
+    "POST /api/v1/domains/550e8400-e29b-41d4-a716-446655440000/dns-setup-link",
+    "POST /api/v1/newsletter-domains/nwsdom_0123456789abcdefghjkmnpq/dns-setup-link",
+    `POST /api/v1/transactional-domains/${domain.id}/dns-setup-link`,
+  ]);
+  for (const request of captured) expect(request.headers.has("Idempotency-Key")).toBe(false);
+});
 
 describe("transactional setup MCP tools", () => {
   test("lists, creates, gets, verifies, and deletes transactional domains", async () => {
@@ -159,7 +198,7 @@ describe("transactional setup MCP tools", () => {
       }),
       await client.callTool({
         name: "shipmail_update_transactional_sender",
-        arguments: { id: sender.id, state: "disabled" },
+        arguments: { id: sender.id, state: "disabled", reply_to: "office@client.nl" },
       }),
     ];
 
@@ -177,7 +216,10 @@ describe("transactional setup MCP tools", () => {
       local_part: "hello",
       display_name: "Acme",
     });
-    expect(JSON.parse(captured[3]?.body ?? "null")).toEqual({ state: "disabled" });
+    expect(JSON.parse(captured[3]?.body ?? "null")).toEqual({
+      state: "disabled",
+      reply_to: "office@client.nl",
+    });
     const output = transactionalSenderOutputSchema.parse(results[1]?.structuredContent);
     expect(output.transactional_sender.from).toBe("hello@mail.example.com");
   });

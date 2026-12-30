@@ -321,6 +321,7 @@ const CAPABILITY_ROWS = [
   ["shipmail_remove_domain_logo", "removeDomainLogo", "domains:write"],
   ["shipmail_delete_domain", "deleteDomain", "domains:write"],
   ["shipmail_verify_domain", "verifyDomain", "domains:write"],
+  ["shipmail_create_dns_setup_link", "createDomainDnsSetupLink", "domains:write"],
   ["shipmail_search_domains", "searchDomains", "domains:read"],
   ["shipmail_list_transactional_domains", "listTransactionalDomains", "domains:read"],
   ["shipmail_create_transactional_domain", "createTransactionalDomain", "domains:write"],
@@ -679,6 +680,7 @@ const DESTRUCTIVE_TOOLS: ReadonlySet<McpToolName> = new Set<McpToolName>([
   "shipmail_update_domain",
   "shipmail_upload_domain_logo",
   "shipmail_verify_domain",
+  "shipmail_create_dns_setup_link",
   "shipmail_verify_transactional_domain",
   "shipmail_create_mailbox",
   "shipmail_create_transactional_sender",
@@ -800,6 +802,7 @@ const OPEN_WORLD_WRITE_TOOLS: ReadonlySet<McpToolName> = new Set<McpToolName>([
   "shipmail_update_domain",
   "shipmail_upload_domain_logo",
   "shipmail_verify_domain",
+  "shipmail_create_dns_setup_link",
   "shipmail_create_transactional_domain",
   "shipmail_verify_transactional_domain",
   "shipmail_create_mailbox_rule",
@@ -1011,6 +1014,7 @@ function idempotencyFor(
   if (
     toolName === "shipmail_create_mailbox_app_password" ||
     toolName === "shipmail_create_smtp_credential" ||
+    toolName === "shipmail_create_dns_setup_link" ||
     toolName === "shipmail_prepare_newsletter_asset_upload" ||
     toolName === "shipmail_prepare_staged_attachment_upload"
   ) {
@@ -1030,6 +1034,8 @@ function idempotencyFor(
 
 const ALTERNATIVE_SCOPES: Readonly<Partial<Record<McpToolName, readonly ApiKeyScope[]>>> = {
   shipmail_send_inbox_reply_draft: ["drafts:send"],
+  // The scope of a newsletter domain. The API checks the scope for the kind of domain in the id.
+  shipmail_create_dns_setup_link: ["newsletters:write"],
   shipmail_create_newsletter: ["newsletters:draft"],
   shipmail_create_newsletter_from_changelog: ["newsletters:draft"],
   shipmail_update_newsletter: ["newsletters:draft"],
@@ -1046,6 +1052,7 @@ const ALTERNATIVE_PERMISSION_GROUPS: Readonly<
   Partial<Record<McpToolName, readonly McpPermissionGroupName[]>>
 > = {
   shipmail_prepare_staged_attachment_upload: ["drafts", "compose_drafts"],
+  shipmail_create_dns_setup_link: ["newsletters"],
 };
 
 const FLOW_FIELD_SCOPE_CONDITIONS: Readonly<Partial<Record<McpToolName, string>>> = {

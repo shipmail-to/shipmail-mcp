@@ -82,6 +82,7 @@ describe("registerTools", () => {
       "shipmail_update_domain",
       "shipmail_delete_domain",
       "shipmail_verify_domain",
+      "shipmail_create_dns_setup_link",
       "shipmail_search_domains",
       "shipmail_list_transactional_domains",
       "shipmail_create_transactional_domain",

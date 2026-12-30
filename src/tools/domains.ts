@@ -1,6 +1,7 @@
 import {
   acknowledgmentOutputSchema,
   createDomainInputSchema,
+  dnsSetupLinkOutputSchema,
   domainDnsRecordsOutputSchema,
   domainHealthOutputSchema,
   domainLogoOutputSchema,
@@ -139,6 +140,25 @@ export function registerDomainTools({ defineTool, client }: ToolContext): void {
     run: async (args) => ({
       verification: await client.domains.verify(args.id, mutationOptions(args)),
     }),
+  });
+
+  // One tool for the 3 kinds of domain keeps the tool list within the connector directory's limit.
+  defineTool({
+    name: "shipmail_create_dns_setup_link",
+    title: "Create DNS Setup Link",
+    description:
+      "Link for the DNS owner of a mailbox, newsletter or transactional domain to add its records without a Shipmail account. Turns off the previous link. Shown once.",
+    inputSchema: getByIdInputSchema,
+    outputSchema: dnsSetupLinkOutputSchema,
+    idempotentHint: false,
+    run: async ({ id }) => {
+      const domains = id.startsWith("nwsdom_")
+        ? client.newsletters.domains
+        : id.startsWith("txdom_")
+          ? client.transactionalDomains
+          : client.domains;
+      return { dns_setup_link: await domains.createDnsSetupLink(id) };
+    },
   });
 
   defineTool({

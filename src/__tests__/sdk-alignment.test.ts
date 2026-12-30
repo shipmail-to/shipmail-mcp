@@ -28,6 +28,7 @@ import type {
   Customer,
   CustomerField,
   DeliveryStatus,
+  DnsSetupLink,
   Domain,
   DomainSearchResult,
   DomainVerificationResult,
@@ -100,6 +101,7 @@ import {
   customerFieldSchema,
   customerSchema,
   deliveryStatusSchema,
+  dnsSetupLinkSchema,
   domainSchema,
   domainSearchResultSchema,
   domainVerificationSchema,
@@ -203,6 +205,7 @@ type _SmtpCredentialKeys = AssertTrue<
 type _CreatedSmtpCredentialKeys = AssertTrue<
   KeysMatch<CreatedSmtpCredential, z.infer<typeof createdSmtpCredentialSchema>>
 >;
+type _DnsSetupLinkKeys = AssertTrue<KeysMatch<DnsSetupLink, z.infer<typeof dnsSetupLinkSchema>>>;
 type _TransactionalDomainKeys = AssertTrue<
   KeysMatch<TransactionalDomain, z.infer<typeof transactionalDomainSchema>>
 >;
